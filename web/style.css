@@ -1,0 +1,317 @@
+/* MVP_GOD_SSS_TIER_SIMULATOR_UI — IDA tarzı koyu tema */
+:root {
+  --bg: #0d1117; --bg2: #161b22; --bg3: #1c2129;
+  --fg: #c9d1d9; --dim: #8b949e; --line: #30363d;
+  --acc: #58a6ff; --acc2: #1f6feb;
+  --ok: #3fb950; --warn: #d29922; --err: #f85149; --mag: #bc8cff;
+  --code: #e6edf3;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; overflow: hidden; }
+body {
+  font: 13px/1.45 "Segoe UI", system-ui, sans-serif;
+  background: var(--bg); color: var(--fg);
+  display: flex; flex-direction: column;
+}
+
+/* ---------- üst bar ---------- */
+#topbar {
+  display: flex; align-items: center; gap: 14px;
+  padding: 6px 12px; background: var(--bg2); border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.brand .logo { font-weight: 800; font-size: 15px; color: var(--mag); letter-spacing: .5px; }
+.brand .logo .tier { color: var(--warn); }
+.brand .sub { color: var(--dim); font-size: 11px; margin-left: 10px; }
+.openbar { display: flex; gap: 6px; flex: 1; min-width: 420px; }
+.openbar input {
+  flex: 1; background: var(--bg); border: 1px solid var(--line); color: var(--fg);
+  padding: 5px 8px; font-family: Consolas, monospace; font-size: 12px; border-radius: 4px;
+}
+.openbar #pdbPath { flex: .8; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip {
+  background: var(--bg3); border: 1px solid var(--line); border-radius: 10px;
+  padding: 1px 9px; font-size: 11px; color: var(--dim); font-family: Consolas, monospace;
+}
+.chip b { color: var(--fg); font-weight: 600; }
+.chip.pdb b { color: var(--ok); }
+.chip.nopdb b { color: var(--warn); }
+
+button {
+  background: var(--bg3); color: var(--fg); border: 1px solid var(--line);
+  padding: 5px 12px; border-radius: 4px; cursor: pointer; font-size: 12px;
+}
+button:hover { border-color: var(--acc); color: #fff; }
+button.primary { background: var(--acc2); border-color: var(--acc2); color: #fff; font-weight: 600; }
+button.primary:hover { background: var(--acc); }
+button.warn { background: #3d2e00; border-color: var(--warn); color: var(--warn); }
+button.danger { background: #3d0d0d; border-color: var(--err); color: var(--err); }
+button.danger:disabled { opacity: .4; cursor: not-allowed; }
+button.big { width: 100%; padding: 9px; font-size: 13px; margin-top: 8px; }
+
+/* ---------- ana yerleşim ---------- */
+#layout { flex: 1; display: flex; min-height: 0; }
+
+/* sol: fonksiyonlar */
+#funcpanel {
+  width: 300px; min-width: 230px; background: var(--bg2);
+  border-right: 1px solid var(--line); display: flex; flex-direction: column;
+}
+.panel-title {
+  padding: 6px 10px; font-size: 11px; color: var(--dim); text-transform: uppercase;
+  letter-spacing: .5px; border-bottom: 1px solid var(--line); background: var(--bg3);
+}
+.panel-title .count { color: var(--acc); margin-left: 4px; }
+#funcSearch, #strSearch {
+  margin: 6px 8px; padding: 4px 8px; background: var(--bg); border: 1px solid var(--line);
+  color: var(--fg); border-radius: 4px; font-family: Consolas, monospace; font-size: 12px;
+}
+.srcfilter { display: flex; gap: 4px; padding: 0 8px 6px; flex-wrap: wrap; }
+.srcfilter .src {
+  font-size: 10px; padding: 1px 7px; border-radius: 8px; border: 1px solid var(--line);
+  color: var(--dim); cursor: pointer; user-select: none;
+}
+.srcfilter .src.on { background: var(--acc2); color: #fff; border-color: var(--acc2); }
+.funclist { flex: 1; overflow-y: auto; }
+.fnrow {
+  display: flex; gap: 6px; padding: 3px 8px; cursor: pointer; align-items: baseline;
+  font-family: Consolas, monospace; font-size: 12px; border-bottom: 1px solid #21262d;
+}
+.fnrow:hover { background: var(--bg3); }
+.fnrow.sel { background: #12233f; border-left: 2px solid var(--acc); }
+.fnrow .addr { color: var(--dim); }
+.fnrow .nm { color: var(--code); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.badge { font-size: 9px; padding: 0 5px; border-radius: 6px; border: 1px solid; flex-shrink: 0; }
+.badge.PDB      { color: var(--ok); border-color: var(--ok); }
+.badge.CERTAIN  { color: var(--ok); border-color: var(--ok); }
+.badge.HIGH     { color: #a3d977; border-color: #a3d977; }
+.badge.MEDIUM   { color: var(--warn); border-color: var(--warn); }
+.badge.LOW      { color: var(--dim); border-color: var(--dim); }
+.badge.COFF     { color: var(--mag); border-color: var(--mag); }
+.badge.ENTRY    { color: var(--acc); border-color: var(--acc); }
+.badge.func     { color: transparent; border: none; }   /* tip rozeti gizli */
+.listnav {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  padding: 5px; border-top: 1px solid var(--line); color: var(--dim); font-size: 11px;
+}
+
+/* merkez */
+#center { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); }
+#tabs {
+  display: flex; background: var(--bg2); border-bottom: 1px solid var(--line);
+}
+#tabs button {
+  border: none; border-radius: 0; background: transparent; padding: 7px 14px;
+  color: var(--dim); border-right: 1px solid var(--line); font-size: 12px;
+}
+#tabs button.active { background: var(--bg); color: #fff; border-bottom: 2px solid var(--acc); }
+.tabbar-tools {
+  display: flex; gap: 8px; align-items: center; padding: 5px 10px;
+  background: var(--bg2); border-bottom: 1px solid var(--line);
+}
+.tabbar-tools input {
+  background: var(--bg); border: 1px solid var(--line); color: var(--fg);
+  padding: 3px 8px; font-family: Consolas, monospace; border-radius: 4px; width: 260px;
+}
+.tabbar-tools .tool { color: var(--dim); font-size: 11px; user-select: none; }
+.tabpage { display: none; flex: 1; min-height: 0; flex-direction: column; }
+.tabpage.active { display: flex; }
+
+.disasm-head {
+  padding: 4px 12px; font-family: Consolas, monospace; color: var(--dim);
+  background: var(--bg2); border-bottom: 1px solid var(--line); font-size: 12px;
+}
+.disasm-head b { color: var(--mag); }
+.codepane {
+  flex: 1; overflow: auto; padding: 4px 0; font-family: Consolas, "Cascadia Mono", monospace;
+  font-size: 12.5px; white-space: pre; color: var(--code);
+}
+.disrow { display: flex; padding: 0 12px; min-height: 18px; align-items: baseline; }
+.disrow:hover { background: #141a24; }
+.disrow.cur { background: #12233f; }
+.disrow .a { width: 110px; color: var(--dim); flex-shrink: 0; }
+.disrow .b { width: 150px; color: #6e7681; flex-shrink: 0; font-size: 11px; }
+.disrow .m { width: 90px; color: var(--acc); flex-shrink: 0; }
+.disrow .o { color: var(--code); }
+.disrow .o .ptr, .disrow .o .num { color: #79c0ff; }
+.disrow .c { color: #7ee787; margin-left: 12px; }
+.disrow.branch .m { color: var(--warn); }
+.disrow.callinsn .m { color: var(--mag); }
+.disrow.retr .m { color: var(--err); }
+
+.decomp-warn {
+  padding: 4px 12px; font-size: 11px; color: var(--warn); background: #1d1706;
+  border-bottom: 1px solid var(--line);
+}
+#decomp { margin: 8px 14px; font-family: Consolas, monospace; }
+
+.toolbar { display: flex; gap: 8px; padding: 6px 10px; align-items: center; }
+.toolbar .hint { color: var(--dim); font-size: 11px; }
+.tablepane { flex: 1; overflow: auto; }
+table.dt { width: 100%; border-collapse: collapse; font-family: Consolas, monospace; font-size: 12px; }
+table.dt th {
+  position: sticky; top: 0; background: var(--bg3); color: var(--dim); text-align: left;
+  padding: 5px 10px; border-bottom: 1px solid var(--line); font-weight: 600; font-size: 11px;
+}
+table.dt td { padding: 3px 10px; border-bottom: 1px solid #21262d; }
+table.dt tr:hover td { background: #141a24; }
+table.dt td.a { color: var(--dim); }
+table.dt td.nm { color: var(--code); }
+table.dt td.str { color: #7ee787; }
+
+.infopane { padding: 12px 16px; overflow: auto; }
+.infopane h3 { color: var(--acc); font-size: 13px; margin: 12px 0 6px; }
+.infopane table { font-family: Consolas, monospace; font-size: 12px; }
+.infopane td { padding: 2px 14px 2px 0; color: var(--fg); }
+.infopane td.k { color: var(--dim); }
+
+.jsonl .jline { padding: 0 14px; }
+.jsonl .jline:hover { background: #141a24; }
+
+/* sağ panel */
+#sidepanel {
+  width: 330px; min-width: 300px; background: var(--bg2); border-left: 1px solid var(--line);
+  display: flex; flex-direction: column;
+}
+#sidetabs {
+  display: flex; background: var(--bg3); border-bottom: 1px solid var(--line);
+}
+#sidetabs button {
+  flex: 1; border: none; border-radius: 0; background: transparent; padding: 8px 0;
+  font-size: 15px; color: var(--dim);
+}
+#sidetabs button.active { background: var(--bg2); color: var(--acc); border-bottom: 2px solid var(--acc); }
+.sidepage { display: none; flex: 1; overflow-y: auto; }
+.sidepage.active { display: block; }
+.side-block { padding: 8px 12px; font-family: Consolas, monospace; font-size: 12px; color: var(--fg); }
+.side-block.small { font-size: 11px; color: var(--dim); }
+.side-block .k { color: var(--dim); }
+
+/* sim ağacı */
+.tree .tphase { margin: 2px 0; }
+.tree .tphase .pn { color: var(--acc); font-weight: 600; }
+.tree .tphase .pd { color: var(--dim); display: block; margin-left: 14px; font-size: 11px; }
+.tree .tphase.bad .pn { color: var(--err); }
+.tlscb { color: var(--warn); }
+
+.modebox {
+  margin: 8px 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--bg);
+}
+.modebox label { display: block; cursor: pointer; }
+.modebox .desc { color: var(--dim); font-size: 11px; }
+.modebox.ultra { border-color: #4d3800; }
+.modebox.func { border-color: #2d1e4d; }
+.ultraopts { margin: 6px 0 0 22px; display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; }
+.modebox button { margin-top: 6px; width: 100%; }
+.funcargs { margin: 6px 0 0 22px; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.farg { display: flex; align-items: center; gap: 4px; font-size: 11px; color: var(--dim); }
+.farg input {
+  width: 80px; background: var(--bg2); border: 1px solid var(--line); color: var(--fg);
+  font-family: Consolas, monospace; font-size: 11px; padding: 2px 5px; border-radius: 3px;
+}
+.budgetrow {
+  display: flex; align-items: center; gap: 6px; padding: 8px 10px; color: var(--dim); font-size: 11px;
+}
+.budgetrow input {
+  width: 70px; background: var(--bg); border: 1px solid var(--line); color: var(--fg);
+  font-family: Consolas, monospace; font-size: 11px; padding: 2px 5px; border-radius: 3px;
+}
+.effects { margin-top: 6px; max-height: 160px; overflow-y: auto; }
+.effects .eff {
+  font-family: Consolas, monospace; font-size: 11px; padding: 2px 6px; margin: 2px 0;
+  border-left: 2px solid var(--warn); background: #1d1706; color: var(--warn);
+}
+.effects .eff.exec { border-left-color: var(--err); background: #2d0d0d; color: var(--err); }
+
+/* alt konsol */
+#consolebar {
+  height: 170px; min-height: 90px; background: var(--bg2); border-top: 1px solid var(--line);
+  display: flex; flex-direction: column;
+}
+.console-title {
+  display: flex; align-items: center; gap: 12px; padding: 3px 12px; background: var(--bg3);
+  font-size: 11px; color: var(--dim); border-bottom: 1px solid var(--line);
+}
+.console-title button { padding: 1px 8px; font-size: 10px; }
+.console { flex: 1; overflow-y: auto; padding: 4px 12px; font-family: Consolas, monospace; font-size: 11.5px; }
+.conline { white-space: pre-wrap; }
+.conline.err { color: var(--err); }
+.conline.ok { color: var(--ok); }
+.conline.warn { color: var(--warn); }
+
+/* ---------- v2: Tam Modül disassembly araç çubuğu ---------- */
+.ds-toolbar {
+  display: flex; gap: 10px; align-items: center; padding: 4px 12px;
+  background: var(--bg2); border-bottom: 1px solid var(--line); font-size: 12px;
+}
+.ds-toolbar .tool { color: var(--fg); user-select: none; }
+.ds-toolbar select {
+  background: var(--bg); border: 1px solid var(--line); color: var(--fg);
+  font-family: Consolas, monospace; font-size: 11px; padding: 2px 6px; border-radius: 4px;
+}
+.ds-toolbar .pos {
+  margin-left: auto; color: var(--acc); font-family: Consolas, monospace; font-size: 11px;
+}
+.disasm-head .warn { color: var(--warn); }
+
+/* fonksiyon ayracı (tam modül görünümü) */
+.fnsep {
+  padding: 3px 12px 1px; margin-top: 4px; color: var(--mag);
+  font-family: Consolas, monospace; font-size: 11.5px; white-space: pre;
+  border-top: 1px dashed #3b2d55; user-select: none;
+}
+
+/* ---------- v2: Imports (IAT) grubu ---------- */
+.imports-title { cursor: pointer; display: flex; gap: 4px; align-items: baseline; }
+.imports-title #impArrow { margin-left: auto; color: var(--dim); }
+.imports { max-height: 180px; overflow-y: auto; border-bottom: 1px solid var(--line); }
+.fnrow.imp .nm { color: #79c0ff; }
+.badge.IMPORT { color: #ff9bce; border-color: #ff9bce; }
+.empty {
+  padding: 10px 12px; color: var(--dim); font-size: 11.5px; font-style: italic;
+}
+
+/* ---------- v2: Ctrl+G git diyaloğu ---------- */
+.modal {
+  display: none; position: fixed; inset: 0; background: rgba(0,0,0,.55);
+  z-index: 200; align-items: flex-start; justify-content: center; padding-top: 15vh;
+}
+.modal.show { display: flex; }
+.modal-box {
+  width: 560px; max-width: 92vw; background: var(--bg2);
+  border: 1px solid var(--acc); border-radius: 8px; padding: 14px 16px;
+  box-shadow: 0 12px 40px rgba(0,0,0,.6);
+}
+.modal-title { color: var(--acc); font-size: 13px; font-weight: 700; margin-bottom: 8px; }
+.modal-box input {
+  width: 100%; background: var(--bg); border: 1px solid var(--line); color: var(--fg);
+  padding: 8px 10px; font-family: Consolas, monospace; font-size: 13px; border-radius: 4px;
+}
+.modal-box input:focus { outline: none; border-color: var(--acc); }
+.modal-preview {
+  margin: 8px 0; min-height: 20px; font-family: Consolas, monospace; font-size: 12px;
+}
+.modal-preview .gp { padding: 2px 8px; border-radius: 4px; display: inline-block; }
+.modal-preview .gp.dim { color: var(--dim); }
+.modal-preview .gp.ok { color: var(--ok); background: #0f2417; }
+.modal-preview .gp.err { color: var(--err); background: #2d0d0d; }
+.modal-btns { display: flex; gap: 8px; justify-content: flex-end; }
+
+/* ---------- v2: mini butonlar (sonuç listesi) ---------- */
+button.mini {
+  padding: 1px 8px; font-size: 11px; border-radius: 3px;
+}
+
+/* durum bindirmesi */
+#busy {
+  position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%);
+  background: rgba(13,17,23,.92); border: 1px solid var(--acc); border-radius: 8px;
+  padding: 18px 34px; color: var(--acc); font-size: 14px; display: none; z-index: 99;
+}
+#busy.show { display: block; }
+
+/* v2: ağaç panelindeki kaydet düğmesi */
+.saverow { padding: 8px 10px; border-top: 1px solid var(--line); }
+.saverow button { width: 100%; }

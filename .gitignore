@@ -1,0 +1,15 @@
+# derleme çıktıları
+build/
+*.o
+*.a
+
+# koşu artefaktları (kanıt dizini teslimde doldurulur ama büyük izler hariç)
+kanit/trace_last.jsonl
+kanit/trace_02tls_tam.jsonl
+sandbox_root/
+ultra_root/
+sonuclar/
+nohup.out
+
+# sistem
+.DS_Store

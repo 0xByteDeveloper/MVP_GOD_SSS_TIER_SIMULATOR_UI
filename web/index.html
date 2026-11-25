@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<title>MVP_GOD_SSS_TIER_SIMULATOR_UI — GOD SSS TIER Benzetim Arayüzü v2</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ================= ÜST BAR ================= -->
+<header id="topbar">
+  <div class="brand">
+    <span class="logo">GOD<span class="tier">SSS</span>TIER</span>
+    <span class="sub">SIMULATOR_UI v2 — exe'yi AÇMADAN %100 benzetim · K0–K10 · ULTRA mod</span>
+  </div>
+  <div class="openbar">
+    <input id="exePath" type="text" placeholder="exe yolu (ör: pe/01_hello.exe)" spellcheck="false">
+    <input id="pdbPath" type="text" placeholder="PDB (opsiyonel — boşsa pdbless+COFF)" spellcheck="false">
+    <button id="btnOpen" class="primary">Aç / Analiz Et</button>
+  </div>
+  <div id="chips" class="chips"></div>
+</header>
+
+<div id="layout">
+
+  <!-- ================= SOL: FONKSİYON LİSTESİ + IMPORTS ================= -->
+  <aside id="funcpanel">
+    <div class="panel-title">Fonksiyonlar <span id="funcCount" class="count"></span></div>
+    <input id="funcSearch" type="text" placeholder="ara: isim / sub_ / 00401... (canlı)" spellcheck="false">
+    <div id="funcSourceFilter" class="srcfilter"></div>
+    <div id="funcList" class="funclist"></div>
+
+    <div class="panel-title imports-title" id="importsToggle">Imports (IAT) <span id="impCount" class="count"></span> <span id="impArrow">▾</span></div>
+    <div id="importsList" class="funclist imports"></div>
+
+    <div class="listnav">
+      <button id="funcPrev">◀</button>
+      <span id="funcPage">0/0</span>
+      <button id="funcNext">▶</button>
+    </div>
+  </aside>
+
+  <!-- ================= MERKEZ: SEKMELER ================= -->
+  <main id="center">
+    <nav id="tabs">
+      <button data-tab="disasm" class="active">Disassembly</button>
+      <button data-tab="decomp">Decompiler</button>
+      <button data-tab="strings">Strings</button>
+      <button data-tab="sections">Sections</button>
+      <button data-tab="modules">Modüller</button>
+      <button data-tab="trace">İz (Trace)</button>
+      <button data-tab="results">Sonuçlar</button>
+      <button data-tab="info">Bilgi</button>
+    </nav>
+    <div class="tabbar-tools">
+      <button id="btnGoto">Git (Ctrl+G)</button>
+      <label class="tool"><input type="checkbox" id="simTraceChk"> iz yaz (JSONL)</label>
+      <span class="hint">adres / RVA / sembol adı — i4MGUI tarzı</span>
+    </div>
+
+    <section id="tab-disasm" class="tabpage active">
+      <div id="dsToolbar" class="ds-toolbar">
+        <label class="tool"><input type="checkbox" id="dsFull"> <b>Tam Modül</b> (i4MGUI tarzı)</label>
+        <select id="dsSec" title="bölüm seç (tam modül)"><option value="">.text</option></select>
+        <span id="dsPos" class="pos"></span>
+      </div>
+      <div id="disasmHead" class="disasm-head"></div>
+      <div id="disasm" class="codepane"></div>
+    </section>
+
+    <section id="tab-decomp" class="tabpage">
+      <div class="decomp-warn">Deneysel pseudo-C — pattern tabanlı kaldırıcı (tam decompiler değildir)</div>
+      <pre id="decomp" class="codepane"></pre>
+    </section>
+
+    <section id="tab-strings" class="tabpage">
+      <div class="toolbar"><input id="strSearch" type="text" placeholder="string ara..." spellcheck="false"><span id="strCount" class="count"></span></div>
+      <div id="strings" class="tablepane"></div>
+    </section>
+
+    <section id="tab-sections" class="tabpage">
+      <div id="sections" class="tablepane"></div>
+    </section>
+
+    <section id="tab-modules" class="tabpage">
+      <div id="modules" class="tablepane"></div>
+    </section>
+
+    <section id="tab-trace" class="tabpage">
+      <div class="toolbar">
+        <button id="btnLoadTrace">Son izi yükle</button>
+        <span class="hint">simülasyon sırasında "iz yaz" işaretliyse kanit/trace_last.jsonl oluşur</span>
+      </div>
+      <pre id="trace" class="codepane jsonl"></pre>
+    </section>
+
+    <section id="tab-results" class="tabpage">
+      <div class="toolbar">
+        <button id="btnLoadResults">Kayıtları yenile</button>
+        <button id="btnSaveResult" class="primary" disabled>💾 Sonucu Kaydet</button>
+        <span class="hint">simülasyon sonuçları sonuclar/ altında JSON + iz olarak kalır</span>
+      </div>
+      <div id="resultsList" class="tablepane"></div>
+      <pre id="resultView" class="codepane jsonl"></pre>
+    </section>
+
+    <section id="tab-info" class="tabpage">
+      <div id="info" class="infopane"></div>
+    </section>
+  </main>
+
+  <!-- ================= SAĞ: DİKEY PANEL ================= -->
+  <aside id="sidepanel">
+    <nav id="sidetabs">
+      <button data-side="start" class="active" title="Başlangıç noktası">⏻</button>
+      <button data-side="tree" title="Simülasyon ağacı">🌲</button>
+      <button data-side="modes" title="Simülasyon modları">⚙</button>
+    </nav>
+
+    <div id="side-start" class="sidepage active">
+      <div class="panel-title">Başlangıç Noktası</div>
+      <div id="startInfo" class="side-block">exe açılmadı</div>
+      <div class="panel-title">TLS Callbacks</div>
+      <div id="tlsList" class="side-block">—</div>
+      <div class="panel-title">Sembol Kaynakları</div>
+      <div id="srcStats" class="side-block">—</div>
+    </div>
+
+    <div id="side-tree" class="sidepage">
+      <div class="panel-title">Simülasyon Ağacı <span id="treeMode" class="count"></span></div>
+      <div id="simTree" class="side-block tree"></div>
+      <div class="panel-title">Durum</div>
+      <div id="simStatus" class="side-block small"></div>
+      <div class="saverow"><button id="btnSimSave" class="primary" disabled>💾 Sonucu Kaydet (sonuclar/)</button></div>
+    </div>
+
+    <div id="side-modes" class="sidepage">
+      <div class="panel-title">Simülasyon Modları</div>
+      <div class="modebox">
+        <label><input type="radio" name="simmode" value="full" checked>
+          <b>Tam Simülasyon</b><br><span class="desc">K0→K10: handle/thread/TEB → loader → TLS → EP → çıkış (tam zincir)</span></label>
+      </div>
+      <div class="modebox ultra">
+        <label><input type="radio" name="simmode" value="ultra">
+          <b>ULTRA Tam Simülasyon</b><br><span class="desc">exe AÇILMADAN gerçek dünya etkileri (ağ/dosya)</span></label>
+        <div class="ultraopts">
+          <label><input type="checkbox" id="ulNet"> gerçek ağ (ws2_32 → host socket)</label>
+          <label><input type="checkbox" id="ulFile"> gerçek dosya etkisi (ultra_root/)</label>
+        </div>
+        <button id="btnUltraDry" class="warn">ULTRA dry-run (listele)</button>
+        <button id="btnUltraConfirm" class="danger" disabled>Onayla ve UYGULA</button>
+        <div id="ultraEffects" class="effects"></div>
+      </div>
+      <div class="modebox func">
+        <label><input type="radio" name="simmode" value="func">
+          <b>Sadece Fonksiyon</b><br><span class="desc">K0–K7 kurulur, RIP seçili fonksiyona yönlenir (EP atlanır)</span></label>
+        <div class="funcargs">
+          <div class="farg"><span>RCX(arg1)</span><input id="fa1" type="text" value="0" spellcheck="false"></div>
+          <div class="farg"><span>RDX(arg2)</span><input id="fa2" type="text" value="0" spellcheck="false"></div>
+          <div class="farg"><span>R8(arg3)</span><input id="fa3" type="text" value="0" spellcheck="false"></div>
+          <div class="farg"><span>R9(arg4)</span><input id="fa4" type="text" value="0" spellcheck="false"></div>
+        </div>
+      </div>
+      <div class="modebox">
+        <label><input type="radio" name="simmode" value="explore">
+          <b>Tüm Olasılıklar (Explore)</b><br><span class="desc">dal zorlama + girdi alfabesi (WASD) — yol bütçesi</span></label>
+      </div>
+      <button id="btnRun" class="primary big">▶ SEÇİLİ MODU ÇALIŞTIR</button>
+      <div class="budgetrow">
+        <span>bütçe:</span><input id="simMaxIns" type="text" value="400000" spellcheck="false">
+        <span>yol:</span><input id="simBudget" type="text" value="12" spellcheck="false">
+      </div>
+    </div>
+  </aside>
+</div>
+
+<!-- ================= ALT: DEBUG KONSOL ================= -->
+<footer id="consolebar">
+  <div class="console-title">
+    <span>Debug Konsolu</span>
+    <button id="btnConClear">temizle</button>
+    <label><input type="checkbox" id="conAuto" checked> otomatik akış</label>
+  </div>
+  <div id="console" class="console"></div>
+</footer>
+
+<!-- ================= CTRL+G: GİT DİYALOGU ================= -->
+<div id="gotoModal" class="modal">
+  <div class="modal-box">
+    <div class="modal-title">Git — adres / RVA / sembol</div>
+    <input id="gotoInput" type="text" placeholder="ör: 0x140001000 · 12D8 (RVA) · entry · Sleep" spellcheck="false">
+    <div id="gotoPreview" class="modal-preview"><span class="gp dim">yazdıkça çözümlenir — Enter ile git</span></div>
+    <div class="modal-btns">
+      <button id="gotoGo" class="primary">Git</button>
+      <button id="gotoCancel">İptal (Esc)</button>
+    </div>
+  </div>
+</div>
+
+<div id="busy"></div>
+<script src="app.js"></script>
+</body>
+</html>
