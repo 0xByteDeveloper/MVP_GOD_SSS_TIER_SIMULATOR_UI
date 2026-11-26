@@ -385,3 +385,17 @@ Not: MEGA game_client kapsamı 81.2% — v3 GOD'un 79.3%'ünden tur-geribeslemes
 - BASE modlar (full/ultra/func/explore/god) semantik olarak aynı; tek
   düzeltmeler hata düzeltmesi niteliğinde (lstrlenA stdcall, 32-bit
   alanlar) — bunlar olmadan 32-bit koşular zaten çalışmıyordu.
+
+## 15. v5 REHBERİ — Windows EXE→Process %100 simülasyon (SONRAKİ güncelleme)
+
+Kullanıcı direktifi: "GOD SSS TIER MVP'nin üstündeki yapı için sonraki
+güncelleme kılavuzu" — Windows'un EXE→Process dönüşümündeki TÜM
+yapılar (PID/HANDLE/THREAD/izinler, NTDLL + derleyici DLL'leri, IAT/
+section/module base-end, altfonksiyon zincirleri, ENTRYPOINT/TLS
+callback, kernel↔debug↔stack ilişkisi, stack başlangıç adresi + ilk
+yazmaç değerleri) adım adım şemalandı; her adımın bizdeki karşılığı
+✔/◐/✖ işaretlendi; eksikler M-1..M-14 matrisine, çözüm P1–P9 iş
+paketlerine bağlandı. API tahmin katmanı fikirleri (F1–F6) değerlendirip
+paketlere bağlandı; iteratif öğrenme (god_knowledge.json) tasarlandı.
+
+→ Tam doküman: **docs/V5_REHBER_WINDOWS_PROCESS_SIMULASYONU.md**

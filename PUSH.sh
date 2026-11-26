@@ -32,7 +32,7 @@ if [ ! -d .git ]; then
 fi
 git add -A
 git -c user.name="0xByteDeveloper" -c user.email="0xbytedeveloper@users.noreply.github.com" \
-    commit -m "v4: 32-bit+DLL koşuları (standalone/inject) + API MONITOR V2 (sıralı tespit) + MEGA KOŞU (fixpoint devirt, pseudo-C) + 9 motor düzeltmesi (117/117 test)" || true
+    commit -m "v4+v5-rehber: 32/64-bit EXE+DLL matrisi + DLL inject/standalone + API MONITOR V2 + MEGA fixpoint devirt (117/117 test) + V5 REHBER: Windows EXE-Process tam simülasyon kılavuzu (P1-P9 iş paketleri, M-1..M-14 eksik matrisi, R0 gerçek-değer toplayıcı)" || true
 
 # token yalniz process ortaminda kullanilir — diske YAZILMAZ
 git push "https://x-access-token:${GH_TOKEN}@github.com/0xByteDeveloper/MVP_GOD_SSS_TIER_SIMULATOR_UI.git" "$BRANCH"

@@ -414,3 +414,55 @@ godmode_dispatcher_detay.png
 - MEGA çözüm yüzdesi "gözlemlenebilir" dolaysız noktalar içindir; hiç
   koşulmayan hedefler (ölü handler'lar) tabloya giremez — kapsamı
   artırmak için tur/girdi sınıfı bütçesi açılır.
+
+# OTURUM v5-REHBER — 2026-11-26 — SONRAKİ GÜNCELLEME KILAVUZU
+
+## Hedef (kullanıcı direktifi)
+- "GOD SSS TIER MVP'nin ÜSTÜNDEKİ yapı için SONRAKİ GÜNCELLEME
+  KILAVUZU — YAPIYI MD OLARAK KAYDET": Windows EXE→Process dönüşümünün
+  TAM şeması (SYSTEM32 DLL'ler, PID/HANDLE/THREAD/İZİNLER, NTDLL
+  yüklenmesi, derleyici DLL'leri, IAT/SECTION/MODULE BASE-END,
+  altfonksiyonlar, ENTRYPOINT/TLS callback tespiti, kernel↔debug↔stack
+  ilişkisi, stack başlangıç adresi + ilk yazmaç değerleri) + API
+  MONITOR fikirlerinin değerlendirmesi + TOP-1 "IMMORTAL" eksik analizi.
+- Soruların chat'te cevaplanması + GitHub'a token ile push.
+
+## Yapılanlar (bu oturum — uygulama DEĞİL, rehber + analiz)
+1. **docs/V5_REHBER_WINDOWS_PROCESS_SIMULASYONU.md** (yeni, ~470 satır):
+   - §1 v4 durum matrisinin dürüst raporu (koşu %100 altyapı /
+     kapsam değil; gözlemlenebilir devirt %100 / keşif %72–81)
+   - §2 Windows'un EXE→Process dönüşümü ADIM ADIM (W1–W16) + her
+     adımın bizdeki K0–K10 karşılığı + ✔/◐/✖ durum matrisi
+   - §2.2 PID/HANDLE/THREAD/İZİNLER şeması (CID havuzu, 4'ün katı,
+     granted-access + belirteç iki katmanı)
+   - §2.3 NTDLL + derleyici DLL zinciri (KnownDlls, MSVC /MD zinciri,
+     MinGW msvcrt, delay-load)
+   - §2.6 STACK başlangıcı: PE başlığından boyut, guard page, TEB
+     alanları, ilk yığın içeriği, RtlUserThreadStart zinciri, yazmaç
+     ilk değerleri (resmi: yalnız RSP tanımlı — R0 ile ölçüm)
+   - §2.7 kernel↔debug↔stack (merak sorusu): kernel yalnız kurulumda
+     APC CONTEXT çerçevesi + InitialTeb + parametre bloğu yazar
+   - §3 [R0] GERÇEK DEĞER TOPLAYICI tasarımı (truth_profile JSON)
+   - §4 kullanıcı API fikirleri F1–F6: değerlendirme + düzeltmeler
+     (F5: deterministik yolda olasılık değil sıra-istatistiği)
+   - §5 devirt %100: olasılık zinciri şeması + İTERATİF ÖĞRENME
+     (god_knowledge.json kalıcı hatıra — kullanıcı fikri) + dürüst
+     %100 ölçütleri
+   - §6 TOP-1 EKSİK MATRİSİ M-1..M-14 (kod-düzeyinde doğrulandı) +
+     "immortal" 6 adımı
+   - §7 v5 iş paketleri P1–P9 (motor dosyaları + kabul ölçütleri)
+   - §8 soru-cevap özeti
+2. **Kod-düzeyi doğrulama** (rehber iddialarının hepsi bu oturumda
+   koddan teyitli): XMM latis'te yok; SEH/VEH yok; ASLR rastgele taban
+   yok (reloc VAR); LoadLibraryA ikinci-modül eşlemesi yok;
+   FindWindowA/OpenProcess/WriteProcessMemory/CreateRemoteThread
+   katalogda yok (yalnız VirtualAllocEx var → M-7); PEB/Ldr/ProcessParams/
+   TLS gerçek ofsetlerle VAR; relocation VAR; DLL inject K9b VAR.
+3. **GODMODE_MIMARI.md §15** — rehbere işaretçi.
+4. **GitHub push** (PUSH.sh; token yalnız process ortamında).
+
+## Ölçülmüş sonuç (bu oturum)
+- Rehber: 16 Windows adımı × karşılık matrisi; 14 eksik maddesi; 9 iş
+  paketi; 6 fikir değerlendirmesi — hepsi teyitli.
+- Sistem durumu (SORU 1 cevabı): 13/13 matris hücresi koşuyor;
+  gözlemlenebilir devirt 4/4 %100; kapsam %13–88 (bütçeyle açılır).
