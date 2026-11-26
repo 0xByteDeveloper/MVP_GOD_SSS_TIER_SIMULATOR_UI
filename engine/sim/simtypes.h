@@ -66,6 +66,16 @@ struct SimConfig {
     std::vector<u64> inputSeq;
     size_t           inputIdx = 0;
 
+    // GOD MODE (v3): sanal recv yanıt SINIFI zorlaması —
+    //   -1 = doğal (VirtualPeer yanıtı / boş kuyruk timeout)
+    //    0 = EMPTY (karşı taraf sessiz — 0 bayt)
+    //    1 = ERROR (WSAECONNRESET — ağ koptu)
+    //    2 = SHORT (8 bayt kesik yanıt)
+    //    3 = FULL (tamponu dolduran desenli yanıt)
+    //   Kullanıcı tezi: internet yanıtı ECX/EBP/RTTI'ye YAZMAZ — yalnız
+    //   tampona VERİ koyar; bu yüzden sınıf sayısı azdır ve taranabilir.
+    int recvClass = -1;
+
     // SADECE-FONKSİYON MODU (SIMULATOR_UI): K0-K7 zinciri aynen kurulur
     // (handle/TEB/PEB/TSS/loader/TLS) ama RIP EP yerine hedef fonksiyona
     // yönlendirilir; RCX/RDX/R8/R9 = fonksiyon argümanları. Fonksiyonun
@@ -73,6 +83,21 @@ struct SimConfig {
     bool funcMode = false;
     u64  startAddressOverride = 0;
     u64  funcArg1 = 0, funcArg2 = 0, funcArg3 = 0, funcArg4 = 0;
+
+    // DLL KOŞU MODU (v4 — kullanıcı x1 sorusu: "exe, dll'lerde?"):
+    // Yüklenen PE bir DLL ise giriş düzeni Windows'un LoadLibrary
+    // davranışını izler: EP = DllMainCRTStartup; argümanlar
+    // (hinstDLL=ImageBase, fdwReason, lpReserved=0) — x64'te RCX/RDX/R8,
+    // x86-32'de yığında [esp+4/8/12].
+    //   0 = OTO        : EXE → normal EP; DLL → standalone gibi
+    //   1 = STANDALONE : yalnız DllMain(DLL_PROCESS_ATTACH) koşar
+    //                    ("bir sürece inject EDİLMEDEN analiz" — i4mconsole yolu)
+    //   2 = INJECT     : DllMain(ATTACH) + ardından export koşusu
+    //                    (CreateRemoteThread(LoadLibraryA) sonrası çağrı)
+    int  dllMode = 0;
+    u64  dllExportVa = 0;        // inject: koşulacak export VA (0 = ilk export)
+    std::string dllExportName;   // rapor/iz için
+    u32  dllReason = 1;          // DLL_PROCESS_ATTACH
 
     // ultra + ağ
     UltraPolicy ultra;

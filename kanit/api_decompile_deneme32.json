@@ -1,1 +1,0 @@
-{"ok":true,"addr":4198416,"code":"// deneysel pseudocode — pattern tabanli kaldirici (tam decompiler degildir)\n// PDB prototipi: int Deneme(void)\nint Deneme(void)\n{\n  push(5);\n  push(3);\n  Topla();   ; Topla\n  esp += 8;\n  return;   // (eax/rax dönüş)\n  breakpoint();\n  breakpoint();\n  breakpoint();\n}\n"}

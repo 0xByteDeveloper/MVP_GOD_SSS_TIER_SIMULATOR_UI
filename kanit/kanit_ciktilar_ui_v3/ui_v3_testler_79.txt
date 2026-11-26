@@ -1,0 +1,88 @@
+[T1] sembol motoru 
+  [OK]   exe yuklendi
+  [OK]   x64 tanindi
+  [OK]   imageBase pozitif
+  [OK]   en az 3 fonksiyon bulundu (EP+coff/pdbless)
+  [OK]   EP fonksiyon olarak listelendi
+  [OK]   coff/pdbless kaynagindan fonksiyon var
+  [OK]   stringler tarandi
+  [OK]   bolumler listelendi
+  [OK]   import modulleri listelendi
+  [OK]   EP bayti goruntuden okundu (i4M map)
+  [OK]   bilinmeyen adres sub_XXXX ile adlandi
+  [OK]   funcContaining(EP) buldu
+[T2] capdisasm
+  [OK]   EP'den 5+ komut cozumlendi
+  [OK]   mnemonic uretildi
+  [OK]   bayt dongusu uretildi
+  [OK]   temel bloklar kuruldu
+  [OK]   call/jmp siniflandirmasi calisiyor
+[T3] decompiler
+  [OK]   pseudo-C uretildi
+  [OK]   govde ayraci var
+  [OK]   ifade/goto/return satirlari uretildi
+[T4] jsonw
+  [OK]   JObj string
+  [OK]   JObj sayi
+  [OK]   JParser string
+  [OK]   JParser hex-string
+  [OK]   JParser bool
+  [OK]   JParser sayi
+  [OK]   JParser eksik anahtar
+[T5] sentetik PDB (MSF/TPI/GPROC32/PUB32)
+  [OK]   32-bit exe + PDB yuklendi
+  [OK]   PDB ayristirildi (MSF kabul)
+  [OK]   x86 tanindi
+  [OK]   PDB'den Deneme() bulundu
+  [OK]   PDB'den Topla() bulundu
+  [OK]   PDB'den 3+ fonksiyon
+  [OK]   Deneme VA = base+0x1010 (sembol-RVA eslesmesi)
+  [OK]   pdbStatus 'PDB OK' ile basliyor
+[T6] simbridge 
+  [OK]   Deneme() PDB'den bulundu (0x401010)
+  [OK]   JSON rapor uretildi
+  [OK]   mod=func
+  [OK]   K8-9 notu: RIP fonksiyona yonlendirildi
+  [OK]   K0-K10 fazlari raporda
+  [OK]   ULTRA JSON uretildi
+  [OK]   ULTRA dry-run: DELETE etkisi listelendi (exe ACILMADAN)
+  [OK]   ULTRA dry-run: WRITE/CREATE etkisi listelendi
+[T7] GOD MODE 
+  [OK]   GOD JSON uretildi
+  [OK]   mod=god
+  [OK]   durum latisi sayaci raporda
+  [OK]   cok-durumlu adres sayaci
+  [OK]   recv yanit sinifi EMPTY etiketi
+  [OK]   recv yanit sinifi FULL etiketi
+  [OK]   yakinsama egrisi raporda
+  [OK]   dinamik kapsam yuzdesi
+  [OK]   statik .text adres sayaci
+  [OK]   Trace-Analyst rapora gomuldu
+  [OK]   dolaysiz dal kenar sayaci
+  [OK]   dispatcher aday tablosu
+  [OK]   GOD raporu BASE agactan ayri (geri donus guvenli)
+  [OK]   god_states.jsonl yazildi (durum latisi kaniti)
+  [OK]   godmode_trace.jsonl yazildi (ana yol izi)
+[T8] Trace-Analyst 
+  [OK]   analiz tamamlandi
+  [OK]   4 API olayu sayildi
+  [OK]   dal sayimi dogru (1/1 alindi)
+  [OK]   3 cagri kenari (caller
+  [OK]   histogram: CreateFileA x2 en ustte
+  [OK]   sicak yigin yolu: 0x1500 cagri zincirinde
+  [OK]   anomali: hata notlu API yakalandi
+  [OK]   fin satiri okundu (EXIT)
+  [OK]    insan raporu uretildi
+[T9] API katalogu 
+  [OK]   katalog 100+ giri
+  [OK]   kapsama raporu uretildi
+  [OK]   12 import sayildi
+  [OK]   8 API sim katmanindan (tam semantik)
+  [OK]   1 API stok shim (HeapAlloc)
+  [OK]   2 API duvar (PeekMessage/GetMessage)
+  [OK]   1 API bilinmiyor (BelkiBoyleBirApiYok)
+  [OK]   kapsama %91.7 (11/12)
+  [OK]   insan raporunda eksik listesi var
+  [OK]   PE kapsama JSON uretildi
+  [OK]   katalog boyutu raporda
+== SONUC: 79 gecti, 0 kaldi ==

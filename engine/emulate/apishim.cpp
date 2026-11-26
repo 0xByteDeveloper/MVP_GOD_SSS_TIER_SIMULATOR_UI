@@ -203,7 +203,7 @@ const StdcallEntry kStdcall[] = {
     {"gettextmetricsa", 8}, {"gettextextentpoint32a", 16},
     {"coinitialize", 4}, {"couninitialize", 0}, {"cotaskmemalloc", 4},
     {"cotaskmemfree", 4}, {"sysfreestring", 4},
-    {"lstrlena", 0}, {"lstrlenw", 0}, {"lstrcmpia", 8}, {"lstrcmpiw", 8},
+    {"lstrlena", 4}, {"lstrlenw", 4}, {"lstrcmpia", 8}, {"lstrcmpiw", 8},
     {"lstrcpya", 8}, {"lstrcpynw", 12},
     {"outputdebugstringa", 4}, {"outputdebugstringw", 4},
     {"getcomputernamea", 8}, {"getcomputernameexa", 12},

@@ -97,7 +97,6 @@ public:
 private:
     void buildImage();
     void discoverFunctions();
-    void resolvePdbVas();        // v2: PDB seg/off → RVA çözümü (idempotent)
     void scanStringsOwn();
     void loadTlsInfo();
     std::string subName(u64 va) const;

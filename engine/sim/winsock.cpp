@@ -196,6 +196,37 @@ u64 WinsockSim::Recv(u64 s, u64 bufVa, u32 len, u32 flags, Emulator& emu,
         return (u64)-1;
     }
 
+    // ---- GOD MODE: yanıt sınıfı zorlaması (yalnız sanal modda) ----
+    // Dış dünya VERİSİDİR: register'a/yığına yazmaz, sadece tamponu doldurur
+    // ya da hata kodu döner — gözlemlenebilir sınıf sayısı buradan gelir.
+    if (!pol_.netReal && godRecvClass >= 0) {
+        switch (godRecvClass) {
+        case 0:   // EMPTY: karşı taraf sessiz
+            note = "GOD sinif EMPTY (0 bayt)";
+            return 0;
+        case 1:   // ERROR: bağlantı sıfırlandı
+            lastErr_ = 10054;          // WSAECONNRESET
+            note = "GOD sinif ERROR (WSAECONNRESET)";
+            return (u64)-1;
+        case 2: { // SHORT: 8 bayt kesik yanıt
+            u8 pat[8] = {0x47, 0x4F, 0x44, 0x03, 0x53, 0x53, 0x53, 0x21};
+            size_t n = std::min<size_t>(len, 8);
+            if (n) emu.WriteMem(bufVa, pat, n);
+            note = "GOD sinif SHORT (8 bayt kesik)";
+            return (u64)n;
+        }
+        case 3: { // FULL: tamponu dolduran desenli yanıt
+            std::vector<u8> pat(len ? len : 1);
+            for (size_t i = 0; i < pat.size(); i++)
+                pat[i] = (u8)(0x30 + (i % 60));
+            emu.WriteMem(bufVa, pat.data(), pat.size());
+            note = "GOD sinif FULL (" + std::to_string(pat.size()) + " bayt desen)";
+            return (u64)pat.size();
+        }
+        default: break;
+        }
+    }
+
     // sanal kuyrukta yanıt var mı?
     auto qit = recvQueue_.find(s);
     if (qit != recvQueue_.end() && !qit->second.empty()) {

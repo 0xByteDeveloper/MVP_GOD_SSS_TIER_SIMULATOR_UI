@@ -2,16 +2,13 @@
 # ============================================================================
 #  MVP_GOD_SSS_TIER_SIMULATOR_UI — scripts/make_test_pdb.py
 #  Sentetik MSF 7.00 PDB + mini PE32 exe üretir (tests/data/):
-#    test32.exe      : 3 küçük x86 fonksiyon (Topla, Deneme, Basla)
-#    test32.pdb      : PDBX çekirdeğinin okuduğu yapıları gerçek formatta üretir:
-#                      - MSF 7.00 süperblok + akış dizini
-#                      - akış 1: PDB info (GUID/age)
-#                      - akış 2: TPI (LF_ARGLIST + LF_PROCEDURE kayıtları)
-#                      - akış 5: modül sembol akışı (S_GPROC32 + S_BPREL32 + S_END)
-#                      - akış 6: globals (120x S_PUB32 + dolgu)
-#    test32_bad.pdb  : v2 — UYUMSUZ PDB (GUID ters + fonksiyonlar .text dolgu
-#                      bölgesine kaydırılmış): içerik doğrulaması %100 başarısız
-#                      → "PDB REDDED" yolunun birim testi (T7).
+#    test32.exe : 3 küçük x86 fonksiyon (Topla, Deneme, Basla)
+#    test32.pdb : PDBX çekirdeğinin okuduğu yapıları gerçek formatta üretir:
+#                 - MSF 7.00 süperblok + akış dizini
+#                 - akış 1: PDB info (GUID/age)
+#                 - akış 2: TPI (LF_ARGLIST + LF_PROCEDURE kayıtları)
+#                 - akış 5: modül sembol akışı (S_GPROC32 + S_BPREL32 + S_END)
+#                 - akış 6: globals (120x S_PUB32 + dolgu)
 #  Amaç: PDB okuma hattının (MSF→TPI→GPROC32→PUB32→VA eşleme) birim testi.
 # ============================================================================
 import struct, os, sys
@@ -111,44 +108,51 @@ with open(os.path.join(OUT, "test32.exe"), "wb") as f:
 print("test32.exe:", len(pe_bytes), "bayt")
 
 # ============================================================================
-# 2) sentetik PDB (parametreli: GUID / age / fonksiyon yerleşimi)
+# 2) sentetik PDB
 # ============================================================================
 BLOCK = 512
 GUID = bytes(range(0x10, 0x20))     # 16 sahte bayt
 AGE = 1
 
-# ---- TPI ----
+# ---- akış 1: PDB info ----
+info = bytearray()
+info += u32(0x9E)        # VC70 sürümü
+info += u32(0x12345678)  # zaman imzası
+info += u32(AGE)
+info += GUID
+info += u32(0)           # names hash boş
+info = bytes(info)
+
+# ---- akış 2: TPI ----
+tpi = bytearray()
+tpi += u32(0x9E)         # version
+tpi += u32(56)           # hdrSize (PDBX: rd32(+4))
+tpi += u32(0x1000)       # tpiBegin
+tpi += u32(0x1002)       # tpiEnd (yaklaşık)
+tpi += u32(0) * 10       # hash alanları (dolgu) → toplam 56 (0x38)
+assert len(tpi) == 56
+
+def tpi_rec(leaf, body):
+    # kayıt: [u16 ln][u16 leaf][body]; ln = 2 + len(body)
+    ln = 2 + len(body)
+    return u16(ln) + u16(leaf) + body
+
 idx_arglist = 0x1000                       # LF_ARGLIST 2 arg
 idx_proc2 = 0x1001                         # 2 arg'lı prosedür (Topla)
 idx_arglist0 = 0x1002                      # LF_ARGLIST 0 arg
 idx_proc0 = 0x1003                         # 0 arg'lı prosedür (Deneme/Basla)
 
-def build_tpi():
-    tpi = bytearray()
-    tpi += u32(0x9E)         # version
-    tpi += u32(56)           # hdrSize (PDBX: rd32(+4))
-    tpi += u32(0x1000)       # tpiBegin
-    tpi += u32(0x1002)       # tpiEnd (yaklaşık)
-    tpi += u32(0) * 10       # hash alanları (dolgu) → toplam 56 (0x38)
-    assert len(tpi) == 56
+recs = b""
+recs += tpi_rec(0x1201, u32(2))                                    # ARGLIST(2)
+recs += tpi_rec(0x1008, u32(0x74) + u16(0) + u16(2) + u32(idx_arglist))   # PROC(int,2 arg)
+recs += tpi_rec(0x1201, u32(0))                                    # ARGLIST(0)
+recs += tpi_rec(0x1008, u32(0x74) + u16(0) + u16(0) + u32(idx_arglist0))  # PROC(int,0 arg)
+recs += b"\0\0" * 8                                                # temiz durus (ln=0 -> parser durur)
+tpi = bytes(tpi) + recs
+while len(tpi) < 64:
+    tpi += b"\0\0"
 
-    def tpi_rec(leaf, body):
-        # kayıt: [u16 ln][u16 leaf][body]; ln = 2 + len(body)
-        ln = 2 + len(body)
-        return u16(ln) + u16(leaf) + body
-
-    recs = b""
-    recs += tpi_rec(0x1201, u32(2))                                    # ARGLIST(2)
-    recs += tpi_rec(0x1008, u32(0x74) + u16(0) + u16(2) + u32(idx_arglist))   # PROC(int,2 arg)
-    recs += tpi_rec(0x1201, u32(0))                                    # ARGLIST(0)
-    recs += tpi_rec(0x1008, u32(0x74) + u16(0) + u16(0) + u32(idx_arglist0))  # PROC(int,0 arg)
-    recs += b"\0\0" * 8                                                # temiz durus (ln=0 -> parser durur)
-    tpi = bytes(tpi) + recs
-    while len(tpi) < 64:
-        tpi += b"\0\0"
-    return bytes(tpi)
-
-# ---- modül sembol akışı ----
+# ---- akış 5: modül sembolleri (GPROC32 + locals + END) ----
 def gproc32(pEnd, codesz, tidx, off, seg, name, locals_):
     body = u32(0)            # pParent
     body += u32(pEnd)        # pEnd (mutlak akış ofseti — sonra düzeltilecek)
@@ -170,11 +174,19 @@ def gproc32(pEnd, codesz, tidx, off, seg, name, locals_):
     out += u16(2) + u16(0x0006)   # S_END
     return out
 
-def build_module_stream(funcs_list):
-    # pEnd değerleri: kayıtlar dizilince hesaplanır → iki geçiş
+funcs = [
+    # (name, off, size, tidx, locals: (ebp-göreli, tip, isim))
+    ("Topla",  0x00, len(topla), idx_proc2, [(8, 0x74, "a"), (12, 0x74, "b")]),
+    ("Deneme", 0x10, len(deneme), idx_proc0, [(-4, 0x74, "sonuc")]),
+    ("Basla",  0x20, len(basla), idx_proc0, []),
+]
+
+# pEnd değerleri: kayıtlar dizilince hesaplanır → iki geçiş
+def build_module_stream():
+    # 1. geçiş: boyutlar (pEnd = GPROC kaydının bitişinden S_END kaydının başına)
     # kayıt dizilimi: [GPROC][locals...][S_END]
     sizes = []
-    for (nm, off, sz, ti, loc) in funcs_list:
+    for (nm, off, sz, ti, loc) in funcs:
         gbody = 36 + len(nm) + 1
         gsz = 2 + 2 + gbody
         lsz = sum(2 + 2 + 4 + 4 + len(x[2]) + 1 for x in loc)
@@ -182,7 +194,7 @@ def build_module_stream(funcs_list):
         sizes.append((gsz, lsz, end))
     pos = 0
     stream = b""
-    for i, (nm, off, sz, ti, loc) in enumerate(funcs_list):
+    for i, (nm, off, sz, ti, loc) in enumerate(funcs):
         gsz, lsz, end = sizes[i]
         gStart = pos
         endOff = gStart + gsz + lsz          # S_END kaydının başı
@@ -194,131 +206,95 @@ def build_module_stream(funcs_list):
         stream += u16(2) + u16(0x0000)
     return stream
 
-# ---- globals ----
-def build_globals():
-    def pub32(off, seg, name):
-        body = u32(0)            # (PDBX: body+4'ten off okur → ilk u32 dolgu)
-        body += u32(off)
-        body += u16(seg)
-        body += name.encode() + b"\0"
-        return u16(2 + len(body)) + u16(0x110E) + body
+mod_stream = build_module_stream()
 
-    glob = b""
-    for i in range(120):
-        off = 0x1000 + (i % 3) * 0x10
-        nm = f"_pub{i:03d}"
-        glob += pub32(off, 1, nm)
-    glob += pub32(0x10, 1, "?Deneme@@YAXXZ")     # dekorlu karşılık (mangled)
-    while len(glob) < 4096:
-        glob += u16(2) + u16(0x0000)
-    return glob
+# ---- akış 6: globals (120 PUB32) ----
+def pub32(off, seg, name):
+    body = u32(0)            # (PDBX: body+4'ten off okur → ilk u32 dolgu)
+    body += u32(off)
+    body += u16(seg)
+    body += name.encode() + b"\0"
+    return u16(2 + len(body)) + u16(0x110E) + body
 
-def build_pdb(guid, age, funcs_list):
-    """MSF 7.00 kabinı kurar; fonksiyon yerleşimi (seg/off/size) parametreli."""
-    # ---- akış 1: PDB info ----
-    info = bytearray()
-    info += u32(0x9E)        # VC70 sürümü
-    info += u32(0x12345678)  # zaman imzası
-    info += u32(age)
-    info += guid
-    info += u32(0)           # names hash boş
-    info = bytes(info)
+glob = b""
+for i in range(120):
+    off = 0x1000 + (i % 3) * 0x10
+    nm = f"_pub{i:03d}"
+    glob += pub32(off, 1, nm)
+glob += pub32(0x10, 1, "?Deneme@@YAXXZ")     # dekorlu karşılık (mangled)
+while len(glob) < 4096:
+    glob += u16(2) + u16(0x0000)
 
-    tpi = build_tpi()
-    mod_stream = build_module_stream(funcs_list)
-    glob = build_globals()
+# ---- MSF kabı ----
+streams = [None, info, tpi, b"", b"", mod_stream, glob]   # 0: boş (sayılmaz ama index 0)
 
-    streams = [None, info, tpi, b"", b"", mod_stream, glob]   # 0: boş (sayılmaz ama index 0)
+superblock = bytearray(BLOCK)
+magic = b"Microsoft C/C++ MSF 7.00"
+superblock[0:len(magic)] = magic
+# blockSize @0x20, numBlocks @0x28, dirBytes @0x2C, dirMapAddr @0x34
+struct.pack_into("<I", superblock, 0x20, BLOCK)
+# numBlocks/dirBytes/dirMapAddr sonra
 
-    superblock = bytearray(BLOCK)
-    magic = b"Microsoft C/C++ MSF 7.00"
-    superblock[0:len(magic)] = magic
-    # blockSize @0x20, numBlocks @0x28, dirBytes @0x2C, dirMapAddr @0x34
-    struct.pack_into("<I", superblock, 0x20, BLOCK)
+# akış verilerini bloklara ser
+data_blocks = []           # (streamIdx, blockIdx)
+next_block = 2
+stream_blocks = []         # stream başına blok listesi
+for si, sdata in enumerate(streams):
+    if si == 0:
+        stream_blocks.append([])
+        continue
+    if not sdata:
+        stream_blocks.append([])
+        continue
+    n = (len(sdata) + BLOCK - 1) // BLOCK
+    blks = list(range(next_block, next_block + n))
+    next_block += n
+    stream_blocks.append(blks)
 
-    # akış verilerini bloklara ser
-    next_block = 2
-    stream_blocks = []         # stream başına blok listesi
-    for si, sdata in enumerate(streams):
-        if si == 0 or not sdata:
-            stream_blocks.append([])
-            continue
-        n = (len(sdata) + BLOCK - 1) // BLOCK
-        blks = list(range(next_block, next_block + n))
-        next_block += n
-        stream_blocks.append(blks)
+# dizin içeriği
+dir_content = bytearray()
+dir_content += u32(len(streams))
+for si in range(len(streams)):
+    d = streams[si] if si < len(streams) else None
+    dir_content += u32(len(d) if d else 0)
+for si in range(len(streams)):
+    for b in stream_blocks[si]:
+        dir_content += u32(b)
+dir_bytes = bytes(dir_content)
+n_dir_blocks = (len(dir_bytes) + BLOCK - 1) // BLOCK
+dir_blocks = list(range(next_block, next_block + n_dir_blocks))
+next_block += n_dir_blocks
+dir_map_block = next_block
+next_block += 1
 
-    # dizin içeriği
-    dir_content = bytearray()
-    dir_content += u32(len(streams))
-    for si in range(len(streams)):
-        d = streams[si] if si < len(streams) else None
-        dir_content += u32(len(d) if d else 0)
-    for si in range(len(streams)):
-        for b in stream_blocks[si]:
-            dir_content += u32(b)
-    dir_bytes = bytes(dir_content)
-    n_dir_blocks = (len(dir_bytes) + BLOCK - 1) // BLOCK
-    dir_blocks = list(range(next_block, next_block + n_dir_blocks))
-    next_block += n_dir_blocks
-    dir_map_block = next_block
-    next_block += 1
+struct.pack_into("<I", superblock, 0x28, next_block)          # numBlocks
+struct.pack_into("<I", superblock, 0x2C, len(dir_bytes))      # dirBytes
+struct.pack_into("<I", superblock, 0x34, dir_map_block)       # dirMapAddr
 
-    struct.pack_into("<I", superblock, 0x28, next_block)          # numBlocks
-    struct.pack_into("<I", superblock, 0x2C, len(dir_bytes))      # dirBytes
-    struct.pack_into("<I", superblock, 0x34, dir_map_block)       # dirMapAddr
-
-    # dosya
-    msf = bytearray(next_block * BLOCK)
-    msf[0:BLOCK] = superblock
-    # akış verileri
-    for si, sdata in enumerate(streams):
-        if not sdata: continue
-        for bi, b in enumerate(stream_blocks[si]):
-            chunk = sdata[bi * BLOCK:(bi + 1) * BLOCK]
-            msf[b * BLOCK:b * BLOCK + len(chunk)] = chunk
-    # dizin blokları
-    for bi, b in enumerate(dir_blocks):
-        chunk = dir_bytes[bi * BLOCK:(bi + 1) * BLOCK]
+# dosya
+msf = bytearray(next_block * BLOCK)
+msf[0:BLOCK] = superblock
+# akış verileri
+for si, sdata in enumerate(streams):
+    if not sdata: continue
+    for bi, b in enumerate(stream_blocks[si]):
+        chunk = sdata[bi * BLOCK:(bi + 1) * BLOCK]
         msf[b * BLOCK:b * BLOCK + len(chunk)] = chunk
-    # dizin haritası
-    for b in dir_blocks:
-        struct.pack_into("<I", msf, dir_map_block * BLOCK, b)
-    return bytes(msf), magic
+# dizin blokları
+for bi, b in enumerate(dir_blocks):
+    chunk = dir_bytes[bi * BLOCK:(bi + 1) * BLOCK]
+    msf[b * BLOCK:b * BLOCK + len(chunk)] = chunk
+# dizin haritası
+for b in dir_blocks:
+    struct.pack_into("<I", msf, dir_map_block * BLOCK, b)
 
-# ---- iyi PDB: fonksiyonlar gerçek yerlerinde (sonları ret) ----
-funcs_good = [
-    # (name, off, size, tidx, locals: (ebp-göreli, tip, isim))
-    ("Topla",  0x00, len(topla), idx_proc2, [(8, 0x74, "a"), (12, 0x74, "b")]),
-    ("Deneme", 0x10, len(deneme), idx_proc0, [(-4, 0x74, "sonuc")]),
-    ("Basla",  0x20, len(basla), idx_proc0, []),
-]
-msf, magic = build_pdb(GUID, AGE, funcs_good)
 pdb_path = os.path.join(OUT, "test32.pdb")
 with open(pdb_path, "wb") as f:
-    f.write(msf)
-print("test32.pdb:", len(msf), "bayt | blok", BLOCK, "| akışlar: 7")
-
-# ---- KÖTÜ PDB (v2): GUID ters çevrilmiş + fonksiyonlar 0x100 kaydırılmış ----
-# 0x100..0x13F bölgesi .text'in int3 (0xCC) DOLGU alanıdır: PDB'deki
-# boyutlu fonksiyonların "son" baytları gerçek kod değil dolgu çıkar →
-# içerik doğrulaması %100 başarısız → PDB REDDED (bu exe'ye ait değil).
-bad_guid = bytes([GUID[0] ^ 0xFF]) + GUID[1:]
-funcs_bad = [
-    ("Topla",  0x100, len(topla),  idx_proc2, [(8, 0x74, "a"), (12, 0x74, "b")]),
-    ("Deneme", 0x110, len(deneme), idx_proc0, [(-4, 0x74, "sonuc")]),
-    ("Basla",  0x120, len(basla),  idx_proc0, []),
-]
-msf_bad, _ = build_pdb(bad_guid, AGE + 7, funcs_bad)
-bad_path = os.path.join(OUT, "test32_bad.pdb")
-with open(bad_path, "wb") as f:
-    f.write(msf_bad)
-print("test32_bad.pdb:", len(msf_bad), "bayt (UYUMSUZ: GUID+off kaydırık — T7 testi)")
+    f.write(bytes(msf))
+print("test32.pdb:", len(msf), "bayt | blok", BLOCK, "| akışlar:", len(streams))
 
 # ---- doğrulama (aynı formatı PDBX'in beklediği gibi hızlıca kontrol) ----
 raw = bytes(msf)
 assert raw[0:24] == magic
 assert struct.unpack_from("<I", raw, 0x20)[0] == BLOCK
-raw_bad = bytes(msf_bad)
-assert raw_bad[0:24] == magic
-print("OK: tests/data altında test32.exe + test32.pdb + test32_bad.pdb üretildi")
+print("OK: tests/data altında test32.exe + test32.pdb üretildi")

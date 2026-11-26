@@ -241,69 +241,6 @@ table.dt td.str { color: #7ee787; }
 .conline.ok { color: var(--ok); }
 .conline.warn { color: var(--warn); }
 
-/* ---------- v2: Tam Modül disassembly araç çubuğu ---------- */
-.ds-toolbar {
-  display: flex; gap: 10px; align-items: center; padding: 4px 12px;
-  background: var(--bg2); border-bottom: 1px solid var(--line); font-size: 12px;
-}
-.ds-toolbar .tool { color: var(--fg); user-select: none; }
-.ds-toolbar select {
-  background: var(--bg); border: 1px solid var(--line); color: var(--fg);
-  font-family: Consolas, monospace; font-size: 11px; padding: 2px 6px; border-radius: 4px;
-}
-.ds-toolbar .pos {
-  margin-left: auto; color: var(--acc); font-family: Consolas, monospace; font-size: 11px;
-}
-.disasm-head .warn { color: var(--warn); }
-
-/* fonksiyon ayracı (tam modül görünümü) */
-.fnsep {
-  padding: 3px 12px 1px; margin-top: 4px; color: var(--mag);
-  font-family: Consolas, monospace; font-size: 11.5px; white-space: pre;
-  border-top: 1px dashed #3b2d55; user-select: none;
-}
-
-/* ---------- v2: Imports (IAT) grubu ---------- */
-.imports-title { cursor: pointer; display: flex; gap: 4px; align-items: baseline; }
-.imports-title #impArrow { margin-left: auto; color: var(--dim); }
-.imports { max-height: 180px; overflow-y: auto; border-bottom: 1px solid var(--line); }
-.fnrow.imp .nm { color: #79c0ff; }
-.badge.IMPORT { color: #ff9bce; border-color: #ff9bce; }
-.empty {
-  padding: 10px 12px; color: var(--dim); font-size: 11.5px; font-style: italic;
-}
-
-/* ---------- v2: Ctrl+G git diyaloğu ---------- */
-.modal {
-  display: none; position: fixed; inset: 0; background: rgba(0,0,0,.55);
-  z-index: 200; align-items: flex-start; justify-content: center; padding-top: 15vh;
-}
-.modal.show { display: flex; }
-.modal-box {
-  width: 560px; max-width: 92vw; background: var(--bg2);
-  border: 1px solid var(--acc); border-radius: 8px; padding: 14px 16px;
-  box-shadow: 0 12px 40px rgba(0,0,0,.6);
-}
-.modal-title { color: var(--acc); font-size: 13px; font-weight: 700; margin-bottom: 8px; }
-.modal-box input {
-  width: 100%; background: var(--bg); border: 1px solid var(--line); color: var(--fg);
-  padding: 8px 10px; font-family: Consolas, monospace; font-size: 13px; border-radius: 4px;
-}
-.modal-box input:focus { outline: none; border-color: var(--acc); }
-.modal-preview {
-  margin: 8px 0; min-height: 20px; font-family: Consolas, monospace; font-size: 12px;
-}
-.modal-preview .gp { padding: 2px 8px; border-radius: 4px; display: inline-block; }
-.modal-preview .gp.dim { color: var(--dim); }
-.modal-preview .gp.ok { color: var(--ok); background: #0f2417; }
-.modal-preview .gp.err { color: var(--err); background: #2d0d0d; }
-.modal-btns { display: flex; gap: 8px; justify-content: flex-end; }
-
-/* ---------- v2: mini butonlar (sonuç listesi) ---------- */
-button.mini {
-  padding: 1px 8px; font-size: 11px; border-radius: 3px;
-}
-
 /* durum bindirmesi */
 #busy {
   position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%);
@@ -312,6 +249,40 @@ button.mini {
 }
 #busy.show { display: block; }
 
-/* v2: ağaç panelindeki kaydet düğmesi */
-.saverow { padding: 8px 10px; border-top: 1px solid var(--line); }
-.saverow button { width: 100%; }
+/* ================= GOD MODE — SSS TIER — MVP KOŞU ================= */
+.modebox.god { border: 1px solid #b345f0; background: rgba(179,69,240,.07); }
+.modebox.god label b { color: #d9a8ff; }
+
+.godline {
+  font-family: Consolas, monospace; font-size: 11px; color: #9db4d0;
+  padding: 1px 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.godline.warn { color: var(--warn); }
+.godline.click { cursor: pointer; color: #d9a8ff; }
+.godline.click:hover { background: rgba(179,69,240,.15); }
+.keyrow {
+  font-family: Consolas, monospace; font-size: 10.5px; color: #7fe7c4;
+  padding-left: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+/* yakınsama eğrisi (mini bar grafı) */
+.convbar {
+  display: flex; align-items: flex-end; gap: 3px; height: 62px;
+  padding: 4px 2px; border-bottom: 1px solid var(--line);
+}
+.convbar .cbar {
+  flex: 0 0 9px; min-height: 4px; background: linear-gradient(180deg, #b345f0, #6a2ea0);
+  border-radius: 1px 1px 0 0;
+}
+
+#side-god .panel-title { color: #d9a8ff; }
+#godBadge { color: #b345f0; }
+
+/* ---- v4: MEGA KOŞU devirt pseudo-C bloğu ---- */
+.pseudoc {
+  margin: 2px 0 4px 0; padding: 6px 8px;
+  background: rgba(20,24,20,.75); border: 1px solid #2d5a2d; border-radius: 4px;
+  color: #9ee89e; font: 10.5px/1.45 "JetBrains Mono", "Cascadia Code", monospace;
+  white-space: pre; overflow-x: auto; max-height: 260px; overflow-y: auto;
+}
+.godline.hot { color: #ffd966; font-weight: 600; }

@@ -44,60 +44,49 @@ doğrulanmış yaklaşımı).
     `ret`'i thread-magic dönüşüne düşer → normal çıkış zinciri
   - **Tüm Olasılıklar (Explore)**: dal zorlama (JCC flag çevirimi) +
     girdi alfabesi (WASD) + yol bütçesi; birleşik kapsam ölçümü
+  - **GOD MOD — SSS TIER — MVP KOŞU** (v3): %100 simülasyona doğru —
+    durum latisi (her adreste, tüm yollardan görülen register/flag/
+    yığın görüntüleri), dolaysız dal kaydı (VM dispatcher key→handler
+    tablosu = devirt verisi), girdi sınıfı alfabesi (WASD + recv
+    EMPTY/ERROR/SHORT/FULL), yakınsama eğrisi, Trace-Analyst, API
+    kapsam kataloğu. **BASE modlara dokunmaz** — hata durumunda eski
+    moda güvenle dönün (ayrıntı: docs/GODMODE_MIMARI.md)
+  - **MEGA KOŞU — xHARDCOREMEGA** (v4): fixpoint bilgi-geribeslemeli
+    devirt — tur tur koş-yöntem-uygula-öğren; olasılık zinciri girdi
+    sınıfları (W/A/S/D/T + NULL girdi + recv + GetTickCount paritesi);
+    dispatcher'a ULAŞAN yollar öncelikli; SABİT NOKTA = öğrenme doydu;
+    devirt pseudo-C ("call rax" → `switch (rax) { case …: H_DamageGoblin(vm_ctx); }`
+    — gerçek COFF isimleriyle!); zincir anlatısı: EP → hesap girişi →
+    karakter seçimi → damage(canavar_id); çözüm yüzdesi (vm64.dll: %100)
+  - **API MONITOR V2** (v4): açmadan sıralı API tespiti — [M1] IAT
+    öngörüsü (katalog durumlu) + [M2] koşu sıralı zaman çizelgesi
+    (insn damgası + çağıran + argümanlar) + [M3] eşleşme ve ölü
+    importlar (`/api/apimonitor`, WebGUI 📡 paneli)
+  - **DLL koşu düzenleri** (v4 — "exe, dll'lerde?"): PE bir DLL ise
+    **standalone** (DllMain(ATTACH) — inject'siz analiz) veya
+    **inject** (DllMain(ATTACH) → K9b EXPORT fazı: export thread'i
+    kendi yığını/TEB'siyle koşar — CreateRemoteThread(LoadLibraryA)
+    sonrası akış); x64 RCX/RDX/R8, x86 yığın argüman düzeni
+  - **32-bit tam desteği** (v4): x86-32 korpus (06_deneme32,
+    07_tls32, 08_game32, 10_vm32.dll) — eax..esp durum latisi,
+    dword yığın pencereleri, EAX anahtarlı dispatcher çözümü
 - **Tam iz (JSONL)**: her komutta tüm GPR'lar + EFLAGS bit bit + XMM +
   yığın penceresi; dallanma kararı ("decider":"ZF") — İz sekmesinden
   izlenebilir
+- **Trace-Analyst** (v3): izi ÜRETEN değil izi OKUYAN katman — API çağrı
+  grafı (caller→api, zaman damgalı), top-20 sıcak yığın yolu, anomali
+  raporu (`/api/traceanalyst`)
+- **API shim kataloğu** (v3): 158 girişli korpus tablosu + yüklü PE'nin
+  import kapsama raporu (SIM/STOK/DUVAR/BILINMIYOR) — "hangi oyun/dll
+  kaçını karşılıyor" (`/api/apicatalog`)
 - **Decompiler sekmesi**: temel blok + pattern tabanlı **deneysel**
   pseudo-C (tam decompiler değildir — dürüst etiketle sunulur)
-
-## v2 (kullanıcı geri bildirimi sürümü)
-
-- **x1 — 64-bit fonksiyon-sonu algılama düzeltildi:** PDBScope'un boyut
-  tahmini 32-bit bayt-taramasıydı (dizide `0xC3` ara); x64'te imm32/disp32
-  içindeki `C3` bir ret sanılıp yürüyüş talimat hizasından çıkıyordu →
-  fonksiyonlar push ile "bitiyordu". Artık **Capstone talimat yürüyüşü**:
-  son = ret/retf/temel jmp + kanıt (ardında int3/nop dolgusu, yürüyüş sınırı,
-  kanıtlı sonraki aday veya güçlü prolog); dolgu fonksiyona DAHİL EDİLMİYOR.
-  `call ExitProcess` tarzı ret'siz sonlar kanıtlı sınırda CC/90 kırpılarak
-  verilir. (.pdata x64'te her zamanki gibi kesin kaynaktır.)
-- **x1 — uyumsuz PDB reddi:** PDB artık iki aşamalı doğrulanır: exe'de RSDS
-  CodeView kaydı varsa **GUID+age birebir eşleşmeli**; kayıt yoksa **içerik
-  doğrulaması** (PDB'deki boyutlu fonksiyonların son komutları exe'de gerçekten
-  ret/jmp ile bitmeli — >%25 başarısız → `"PDB REDDED (bu exe'ye ait degil)"`
-  → pdbless+COFF'a düşülür). COFF tarafında GNU ld işaretçi sembolleri
-  (`__end__`, `*start__`, `*end__`, `__image_base__`, `l__*`, `e__*`,
-  `__rtti_*`, `*psrelocs*`) filtrelenir; mutlak sanal bölüm sembolleri
-  (0xFFFF/0xFFFE) ve exec olmayan bölümden semboller hayalet fonksiyon
-  üretmez.
-- **x2 — TAM MODÜL disassembly** (i4MGUI tarzı): exec bölümün tamamı satır
-  satır (`/api/disasmfull`); bölümler arası geçiş için bölüm seçici,
-  çapa+`dir=after|before` pencere pencere **sonsuz kaydırma**, fonksiyon
-  ayraçları (`; ==== sub_XXXX ====`), 1MB/200K komut tavanı, DOM bütçesi
-  6000 satır. **Ctrl+G git diyaloğu**: tam adres (`0x140001000`), kısa RVA
-  (`12D8` → base+RVA) veya sembol adı (`entry`, `Sleep`); canlı önizleme,
-  sunucu fallback'i.
-- **x3 — Imports (IAT) grubu:** `imp:Kernel32.dll!...` girdileri (IAT
-  thunk'ları) fonksiyon listesinden AYRI, katlanabilir grup altında.
-- **x4 — canlı arama:** fonksiyon kutusu yazdıkça yenilenir; **isim VEYA
-  hex adres** (`0x140001000` / `140001000`) eşleşir; boşken hepsi.
-- **x5 — sonuç kaydı:** simülasyon sonuçları `sonuclar/` altında
-  `YYYYMMDD_HHMMSS_mode_exeBası_etiket.json` (+ varsa `.trace.jsonl`) olarak
-  kalır; Sonuçlar sekmesinde listeleme/görüntüleme/indirme. `/api/result`
-  yol-geçiş saldırılarına kapalı (`/`, `\`, `..` reddi).
-- Testler **44 → 51**: T7 (uyumsuz PDB reddi + sahte isim girmez + uyumlu
-  PDB etkilenmez), T8 (üç exe üzerinde hiçbir fonksiyon push/başka talimatla
-  bitmez — x1'in doğrudan kanıtı).
-
-## Belgeler (docs/)
-
-- [`docs/WORKLOG.md`](docs/WORKLOG.md) — tüm konuşmaları kapsayan çalışma günlüğü
-- [`docs/SUREC_SEMASI.md`](docs/SUREC_SEMASI.md) — süreç simülasyonunun birebir ölçekli şeması (K0–K10, bellek haritası, TEB/PEB, yığınlar, handle tablosu, izlenen/diziLENMEYEN derin katmanlar)
-- [`docs/DETAY_GERCEK_VERILER.md`](docs/DETAY_GERCEK_VERILER.md) — insan dilinde, kanıt dosyalarındaki gerçek adres/değerlerle koşu anlatısı
 
 ## Derleme
 
 ```bash
-./scripts/build.sh          # cmake + g++ (C++17); unicorn/capstone third_party'de hazır
+./scripts/build_gcc.sh release   # cmake gerektirmez (önerilen — g++ doğrudan)
+# veya cmake ile: mkdir build && cd build && cmake .. && make
 ```
 
 ## Çalıştırma
@@ -120,31 +109,31 @@ Başsız (headless) komutlar:
 
 | Uç | İş |
 | --- | --- |
-| `GET /api/open?exe=&pdb=` | analiz + oturum (fonksiyon/string/modül/TLS/PDB durumu; uyumsuz PDB → REDD) |
-| `GET /api/funcs?o=&n=&q=` | fonksiyon listesi (sayfalı; q = isim VEYA hex adres) + ayrı `imports` (IAT) dizisi |
+| `GET /api/open?exe=&pdb=` | analiz + oturum (fonksiyon/string/modül/TLS/PDB durumu) |
+| `GET /api/funcs?o=&n=&q=` | fonksiyon listesi (sayfalı, aranabilir) |
 | `GET /api/disasm?addr=` | IDA tarzı disassembly + temel bloklar |
-| `GET /api/disasmfull?sec=&addr=&n=&dir=` | TAM MODÜL disassembly (v2 — pencere pencere) |
 | `GET /api/decompile?addr=` | deneysel pseudo-C |
 | `GET /api/sections│strings│modules│info` | analiz sekmeleri |
-| `POST /api/simulate` | `{"mode":"full│ultra│func│explore", ...}` |
-| `POST /api/save` | son simülasyon sonucunu kaydet (v2) |
-| `GET /api/results` | kayıtlı sonuçları listele (v2) |
-| `GET /api/result?name=&raw=1` | kayıtlı sonucu oku (v2; yol-geçiş koruması) |
+| `POST /api/simulate` | `{"mode":"full│ultra│func│explore│god│mega", rounds, budget, dllMode, dllExport, ...}` |
+| `POST /api/apimonitor` | API MONITOR V2 — sıralı tespit (v4) |
 | `GET /api/console?since=` | WebGUI debug konsolu akışı |
 | `GET /api/trace?head=` | son iz dosyasının başı |
 
 ## Testler
 
 ```bash
-cd build && ctest --output-on-failure     # 51 birim testi
-python3 scripts/make_test_pdb.py          # sentetik MSF PDB + mini PE32 üret
-                                          # (test32.pdb + test32_bad.pdb)
+cd build && ctest --output-on-failure     # 117 birim testi (79 v3 + 38 v4)
+./scripts/build_pe_corpus.sh             # 32/64-bit EXE+DLL korpusunu yeniden üret
+./scripts/kanit_v4.sh                    # 22 kanıt koşusu: GOD matrisi + MEGA + API MONITOR
 ```
 
-Test kapsamı: sembol motoru (pdbless+COFF), Capstone disasm, decompiler,
-JSON, **sentetik PDB ayrıştırma (MSF→TPI→GPROC32→PUB32→VA eşleme)**,
-**sadece-fonksiyon modu** (isimli Deneme), **ULTRA dry-run davranışı**,
-**uyumsuz PDB reddi (T7)**, **fonksiyon sonları talimat hizasında (T8)**.
+Test kapsamı: sembol motoru (pdbless+COFF — v4: gerçek COFF isimleri),
+Capstone disasm, decompiler, JSON, **sentetik PDB ayrıştırma
+(MSF→TPI→GPROC32→PUB32→VA eşleme)**, **sadece-fonksiyon modu** (isimli
+Deneme), **ULTRA dry-run davranışı**, **32-bit GOD latisi**, **32-bit
+TLS sırası**, **x86/x64 DLL standalone+inject** (PlayTurn VM senaryosu:
+hesap girişi → karakter seçimi → damage(canavar_id)), **MEGA fixpoint +
+devirt pseudo-C**, **API MONITOR**.
 
 ## Miras (nereden ne alındı)
 

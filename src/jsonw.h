@@ -12,16 +12,36 @@
 namespace ui {
 
 inline void jesc(std::string& o, const std::string& s) {
-    for (unsigned char c : s) {
+    const size_t n = s.size();
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
         switch (c) {
-        case '"':  o += "\\\""; break;
-        case '\\': o += "\\\\"; break;
-        case '\n': o += "\\n";  break;
-        case '\r': o += "\\r";  break;
-        case '\t': o += "\\t";  break;
-        default:
-            if (c < 0x20) { char b[8]; snprintf(b, sizeof b, "\\u%04X", c); o += b; }
-            else o += (char)c;
+        case '"':  o += "\\\""; continue;
+        case '\\': o += "\\\\"; continue;
+        case '\n': o += "\\n";  continue;
+        case '\r': o += "\\r";  continue;
+        case '\t': o += "\\t";  continue;
+        default: break;
+        }
+        if (c < 0x20) { char b[8]; snprintf(b, sizeof b, "\\u%04X", c); o += b; continue; }
+        if (c < 0x80) { o += (char)c; continue; }
+        // v4: çok baytlı UTF-8 sırası GEÇERLİYSE aynen geçir (Türkçe metin!),
+        // değilse \u00XX kaçışı (API notlarına sızan ham ikili veri JSON'u
+        // bozuyordu — 0xB4 gibi tek başına duran baytlar)
+        int extra = (c >= 0xC2 && c <= 0xDF) ? 1
+                  : (c >= 0xE0 && c <= 0xEF) ? 2
+                  : (c >= 0xF0 && c <= 0xF4) ? 3 : -1;
+        bool valid = false;
+        if (extra > 0 && i + (size_t)extra < n) {
+            valid = true;
+            for (int k = 1; k <= extra; k++)
+                if (((unsigned char)s[i + (size_t)k] & 0xC0) != 0x80) { valid = false; break; }
+        }
+        if (valid) {
+            o += s.substr(i, (size_t)extra + 1);
+            i += (size_t)extra;
+        } else {
+            char b[8]; snprintf(b, sizeof b, "\\u00%02X", c); o += b;
         }
     }
 }

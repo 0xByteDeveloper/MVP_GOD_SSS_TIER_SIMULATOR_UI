@@ -19,9 +19,14 @@
 namespace gt {
 
 // thread bellek alanları (deterministik bölgeler)
-constexpr u64 kThreadStackArea = 0x7FE000000000ull;   // thread yığınları (yukarı)
-constexpr u64 kThreadTebArea   = 0x7FE100000000ull;   // thread TEB sayfaları
+constexpr u64 kThreadStackArea = 0x7FE000000000ull;   // thread yığınları (yukarı) [x64]
+constexpr u64 kThreadTebArea   = 0x7FE100000000ull;   // thread TEB sayfaları [x64]
 constexpr u64 kThreadStackSize = 0x100000ull;         // 1 MB reserve
+// v4 (x1): x86-32 alanları — 32-bit kod 4 GB üstü adresleyemez; thread
+// yığınları/TEB'leri/magic sayfaları 4 GB ALTINDA deterministik bölgelerde
+constexpr u64 kThreadStackArea32 = 0x7B000000ull;     // 32 × 1 MB → 0x7B..0x7D
+constexpr u64 kThreadTebArea32   = 0x7E000000ull;     // 256 TEB sayfası
+constexpr u64 kThreadMagicArea32 = 0x7A000000ull;     // 256 magic sayfası
 
 struct ThreadCtx {
     u32 tid = 0;
@@ -44,7 +49,15 @@ struct ThreadCtx {
 
 class Scheduler {
 public:
-    explicit Scheduler(Emulator& emu) : emu_(emu) {}
+    explicit Scheduler(Emulator& emu) : emu_(emu) {
+        // v4 (x1): 32-bit süreçlerde thread alanları 4 GB altında —
+        // x86 kod ESP ile yüksek adreslere ulaşamaz, yığın erişimleri HATA olurdu
+        if (emu_.GetArch() == Arch::X86_32) {
+            nextStack_ = kThreadStackArea32;
+            nextTeb_   = kThreadTebArea32;
+            nextMagic_ = kThreadMagicArea32;
+        }
+    }
     ~Scheduler();
 
     // yeni thread ctx (yığın + TEB + magic sayfa map'lenmiş gelir)
@@ -95,6 +108,7 @@ private:
     u64 nextMagic_ = Emulator::THREAD_MAGIC_BASE;
     u64 nextTeb_   = kThreadTebArea;
     u64 nextStack_ = kThreadStackArea;
+    bool threadMagic32_ = false;          // v4: x86 magic penceresi açık mı
 };
 
 } // namespace gt

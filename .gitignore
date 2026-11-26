@@ -8,8 +8,12 @@ kanit/trace_last.jsonl
 kanit/trace_02tls_tam.jsonl
 sandbox_root/
 ultra_root/
-sonuclar/
 nohup.out
 
 # sistem
 .DS_Store
+
+# v4: büyük ham izler (kanıtın kırpılmış _ornek kopyaları tutulur)
+kanit/god_states.jsonl
+kanit/godmode_trace.jsonl
+kanit/trace_*.jsonl

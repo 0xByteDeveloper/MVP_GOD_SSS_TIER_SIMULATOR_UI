@@ -166,10 +166,15 @@ public:
 
     // CreateThread'lu akışların "ret ile bitti" sihirli sayfaları:
     // her thread kendi dönüş sayfasına ret edince akış o thread için ölür.
+    // v4 (x1): x86-32 süreçlerde thread magic alanı 4 GB altındadır
+    // (32-bit kod ESP üzerinden yüksek adrese ulaşamaz) — iki pencere de
+    // "thread magic" sayılır.
     static const u64 THREAD_MAGIC_BASE = 0x7FD000000000ull;
     static const u64 THREAD_MAGIC_SIZE = 0x00100000ull;   // 256 sayfa alanı
+    static const u64 THREAD_MAGIC_BASE32 = 0x7A000000ull; // v4: x86-32 penceresi
     static bool InThreadMagic(u64 a) {
-        return a >= THREAD_MAGIC_BASE && a < THREAD_MAGIC_BASE + THREAD_MAGIC_SIZE;
+        return (a >= THREAD_MAGIC_BASE && a < THREAD_MAGIC_BASE + THREAD_MAGIC_SIZE) ||
+               (a >= THREAD_MAGIC_BASE32 && a < THREAD_MAGIC_BASE32 + THREAD_MAGIC_SIZE);
     }
     u64 MagicPage() const { return finishedMagic_; }
 

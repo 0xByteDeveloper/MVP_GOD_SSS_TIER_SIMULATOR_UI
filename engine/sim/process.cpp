@@ -96,6 +96,7 @@ bool SimProcess::PhaseKernel() {
     vfs_->EnsureRoots();
     vfs_->SetStdinLines({});             // config'ten doldurulacaksa main.cpp yapar
     wsock_ = std::make_unique<WinsockSim>(cfg_.ultra, *ht_);
+    wsock_->godRecvClass = cfg_.recvClass;      // GOD MODE: yanıt sınıfı zorlaması
     sched_ = std::make_unique<Scheduler>(*emu_);
     tracer_ = std::make_unique<FullTracer>(*emu_, cfg_);
     tracer_->Start(cfg_.tracePath);
@@ -103,6 +104,10 @@ bool SimProcess::PhaseKernel() {
     emu_->onInsn = [this](u64 addr, u32 size) { tracer_->OnInsn(addr, size); };
     // EXPLORE: dal zorlayıcısı (Run öncesi verilmişse — flag çevirimi jcc öncesi)
     if (branchDecider_) tracer_->decideBranch = branchDecider_;
+    // GOD MODE: durum latisi + dolaysız dal + API kancaları (Run öncesi)
+    if (godSink_)      tracer_->godSink      = godSink_;
+    if (godIndirect_)  tracer_->godIndirect  = godIndirect_;
+    if (godApi_)       tracer_->godApi       = godApi_;
 
     // bölge sınıflandırıcı (iz satırlarındaki "region" alanı)
     tracer_->classifyRegion = [this](u64 va) -> std::string {
@@ -227,7 +232,11 @@ u64 SimProcess::StartThreadRun(ThreadCtx* t) {
     // ilk koşu kayıt düzeni (Windows RtlUserThreadStart benzeri):
     //  RSP = yığın tavanı - 0x208 (x64: RSP%16==8, [rsp]=thread-magic ret)
     //  RCX = ThreadParameter, RDX = 0, GP sıfırlı
+    //  v4 DLL: PE bir DLL ise bu giriş LoadLibrary düzenidir —
+    //  DllMain(hinstDLL=ImageBase, fdwReason, lpReserved) argümanlarıyla
     const bool is64 = (emu_->GetArch() == Arch::X86_64);
+    const bool dllEntry = (t == mainThread_ && pe_->IsDll() &&
+                           !cfg_.funcMode && !cfg_.startAddressOverride);
     const u64 ps = is64 ? 8 : 4;
     u64 top = t->stackBase + t->stackSize;
     u64 sp = top - (is64 ? 0x208 : 0x200);
@@ -239,8 +248,15 @@ u64 SimProcess::StartThreadRun(ThreadCtx* t) {
 
     if (is64) {
         emu_->SetReg(UC_X86_REG_RSP, sp);
-        emu_->SetReg(UC_X86_REG_RCX, t->param);
-        emu_->SetReg(UC_X86_REG_RDX, (cfg_.funcMode && t == mainThread_) ? cfg_.funcArg2 : 0);
+        if (dllEntry) {
+            // LoadLibrary düzeni: RCX=hinstDLL, RDX=fdwReason, R8=lpReserved
+            emu_->SetReg(UC_X86_REG_RCX, pe_->ImageBase());
+            emu_->SetReg(UC_X86_REG_RDX, cfg_.dllReason);
+            emu_->SetReg(UC_X86_REG_R8, 0);
+        } else {
+            emu_->SetReg(UC_X86_REG_RCX, t->param);
+            emu_->SetReg(UC_X86_REG_RDX, (cfg_.funcMode && t == mainThread_) ? cfg_.funcArg2 : 0);
+        }
         emu_->SetReg(UC_X86_REG_RBX, 0);
         emu_->SetReg(UC_X86_REG_RBP, 0);
         emu_->SetReg(UC_X86_REG_RDI, 0);
@@ -253,6 +269,14 @@ u64 SimProcess::StartThreadRun(ThreadCtx* t) {
             emu_->SetReg(UC_X86_REG_R9, cfg_.funcArg4);
         }
     } else {
+        if (dllEntry) {
+            // x86-32 stdcall DllMain: [esp]=ret, [esp+4]=hinstDLL,
+            // [esp+8]=fdwReason, [esp+12]=lpReserved
+            u32 hinst = (u32)pe_->ImageBase(), rsn = cfg_.dllReason, rsv = 0;
+            emu_->WriteMem(sp + 4, (u8*)&hinst, 4);
+            emu_->WriteMem(sp + 8, (u8*)&rsn, 4);
+            emu_->WriteMem(sp + 12, (u8*)&rsv, 4);
+        }
         u32 sp32 = (u32)sp, param32 = (u32)t->param;
         emu_->SetReg(UC_X86_REG_ESP, sp32);
         emu_->SetReg(UC_X86_REG_EAX, 0);
@@ -274,11 +298,21 @@ bool SimProcess::PhaseRun() {
                                             "/" + std::to_string(rep_.tlsCallbacksTotal) +
                                             " callback EP oncesi kostu")
                                          : "TLS dizini yok");
+    // v4: DLL ise giriş düzeni notu (kullanıcı x1: "inject edilmeden de")
+    std::string entryNote;
+    if (pe_->IsDll() && !cfg_.funcMode && !cfg_.startAddressOverride) {
+        entryNote = std::string("DLL ") +
+                    (cfg_.dllMode == 2 ? "INJECT: DllMain(ATTACH) → export koşusu"
+                                       : "STANDALONE: DllMain(ATTACH)") +
+                    " 0x" + ToHex(pe_->EntryPoint()) +
+                    " (hinst=0x" + ToHex(pe_->ImageBase()) +
+                    ", reason=" + std::to_string(cfg_.dllReason) + ")";
+    }
     rep_.AddPhase("K8-9 EP+kosu", true, cfg_.funcMode
         ? ("FONKSIYON MODU 0x" + ToHex(cfg_.startAddressOverride) +
            " (K0-K7 kuruldu, RIP fonksiyona yonlendirildi, RCX=0x" +
            ToHex(cfg_.funcArg1) + ")")
-        : ("EP 0x" + ToHex(pe_->EntryPoint())));
+        : (!entryNote.empty() ? entryNote : ("EP 0x" + ToHex(pe_->EntryPoint()))));
 
     size_t insnBudget = cfg_.maxInstructions;
     ThreadCtx* cur = mainThread_;
@@ -427,7 +461,128 @@ bool SimProcess::PhaseRun() {
     }
 
     rep_.AddPhase("K8-9 bitis", true, "dur: " + lastStopReason_);
+
+    // v4 DLL INJECT: DllMain(ATTACH) ret ile bitti → gerçek Windows'ta
+    // injector (CreateRemoteThread(LoadLibraryA)) sonra export'u çağırır —
+    // burada da öyle: export thread'i tek başına koşar
+    if (pe_->IsDll() && cfg_.dllMode == 2 && lastStopReason_ == "EP-RETTI")
+        RunExportPhase();
     return true;
+}
+
+// ---------------------------------------------------------------------------
+// v4 K9b: DLL INJECT export koşusu — "LoadLibraryA ile yüklenirse ne olur"
+// sorusunun ikinci yarısı: DllMain(ATTACH) → export çağrısı
+// ---------------------------------------------------------------------------
+void SimProcess::RunExportPhase() {
+    u64 va = cfg_.dllExportVa;
+    std::string name = cfg_.dllExportName;
+    if (!va) {
+        auto& exps = pe_->Exports();
+        if (exps.empty()) {
+            rep_.AddPhase("K9b EXPORT", false, "DLL'de export yok — yalniz DllMain kostu");
+            return;
+        }
+        va = exps[0].va;
+        if (name.empty()) name = exps[0].name;
+    }
+    if (name.empty()) name = "ordinal@0x" + ToHex(va);
+
+    auto obj = std::make_shared<KernelObject>();
+    obj->type = ObjType::Thread;
+    u32 tid = ++nextTid_;
+    obj->tid = tid;
+    obj->name = "Export:" + name;
+    ht_->Create(obj);
+    ThreadCtx* t = sched_->NewThread(va, 0, 0, tid, obj);
+    if (!t) {
+        rep_.AddPhase("K9b EXPORT", false, "export thread kurulamadi");
+        return;
+    }
+    pebteb_->SetupTlsForTeb(t->teb);
+
+    rep_.AddPhase("K9b EXPORT", true,
+                  name + " @ 0x" + ToHex(va) +
+                  " (DLL_PROCESS_ATTACH sonrasi — CreateRemoteThread akisi)");
+
+    // tek-thread koşu döngüsü (PhaseRun'ın tekil hali — döşeme yok)
+    threadExitRequest_ = false;
+    exitRequested_ = false;
+    ThreadCtx* cur = t;
+    sched_->SetCurrent(cur);
+    bool first = true;
+    u64 start = StartThreadRun(cur);
+    size_t budget = cfg_.maxInstructions;
+    size_t yieldSpins = 0;
+
+    while (true) {
+        u64 pc = first ? start : emu_->CurrentPc();
+        first = false;
+        size_t seg = (budget > 200000) ? 200000 : budget;
+        emu_->ResetExecuted();
+        bool ok = emu_->RunCont(pc, cfg_.timeoutUs, seg);
+        budget -= (budget > emu_->Executed()) ? emu_->Executed() : budget;
+
+        if (emu_->Faulted()) {
+            auto& fl = emu_->Faults().front();
+            rep_.stopReason = "HATA";
+            rep_.stopDetail = "EXPORT eslenmemis erisim 0x" + ToHex(fl.addr);
+            lastStopReason_ = "HATA";
+            break;
+        }
+        if (emu_->Finished()) {
+            cur->exitCode = emu_->GetReg(UC_X86_REG_RAX);
+            cur->exited = true;
+            cur->state = ThreadCtx::State::Terminated;
+            rep_.threadsExited++;
+            if (cur->selfObj) {
+                cur->selfObj->threadExited = true;
+                cur->selfObj->exitCode = cur->exitCode;
+            }
+            lastStopReason_ = "EXPORT-RETTI";
+            break;
+        }
+        if (emu_->YieldRequested()) {
+            if (threadExitRequest_) break;          // ExitThread
+            // tek thread: sanal saati uyanmaya ilerlet, kaldığı yerden devam
+            if (++yieldSpins > 4096) {
+                lastStopReason_ = "KILITLENME";
+                rep_.stopDetail = "export thread surekli bekliyor";
+                break;
+            }
+            std::vector<ThreadCtx*> woken;
+            u64 nextWake = sched_->NextWakeTick();
+            if (nextWake != ~0ull) {
+                sched_->AdvanceTick(nextWake - sched_->Tick());
+                sched_->WakeDue(woken);
+            } else {
+                cur->state = ThreadCtx::State::Ready;
+            }
+            continue;
+        }
+        if (!ok) {
+            rep_.stopReason = "HATA";
+            rep_.stopDetail = "EXPORT CPU istisnasi: " + emu_->LastError();
+            lastStopReason_ = "HATA";
+            break;
+        }
+        if (emu_->Executed() == 0 && !emu_->Finished()) {
+            lastStopReason_ = "HATA";
+            rep_.stopDetail = "EXPORT segment ilerlemedi";
+            break;
+        }
+        if (budget == 0) {
+            lastStopReason_ = "BUTCE";
+            rep_.stopDetail = "export komut butcesi doldu";
+            break;
+        }
+    }
+    if (cur->selfObj) {
+        // bekleyen yok ama tutarlılık: handle durumu
+        cur->selfObj->threadExited = true;
+    }
+    rep_.AddPhase("K9b bitis", true, "dur: " + lastStopReason_ +
+                                    " | ret=0x" + ToHex(cur->exitCode));
 }
 
 // ---------------------------------------------------------------------------
@@ -1137,6 +1292,58 @@ bool SimProcess::ApiCrt(Emulator::ApiRoute& r) {
              f == "_purecall") {
         r.retVal = 0;
         note = "CRT kesin hata (yoksayildi)";
+    }
+    // ---- v4: mingw CRT DLL/EXE başlangıç yolundaki msvcrt parçası ----
+    // DllMainCRTStartup: __iob_func/vfprintf/fwrite (hata baskısı) + abort
+    else if (f == "__iob_func" || f == "__acrt_iob_func" || f == "__p__iob") {
+        // sahte stdio dizisi: [stdin, stdout, stderr] — CRT buna yazar/okur
+        if (!crtIob_) {
+            crtIob_ = emu_->AllocHeap(256);
+            u8 z[256] = {};
+            emu_->WriteMem(crtIob_, z, sizeof z);
+        }
+        r.retVal = crtIob_;
+        note = "sahte stdio dizisi (stdin/stdout/stderr)";
+    }
+    else if (f == "vfprintf" || f == "fprintf" || f == "vprintf" ||
+             f == "_vfprintf" || f == "__stdio_common_vfprintf") {
+        // akışa formatlı yazı: fmt'i (args[1] veya args[0]) best-effort bas
+        u64 fmtVa = (f == "vfprintf" || f == "fprintf") ? r.args[1] : r.args[0];
+        if (f == "__stdio_common_vfprintf") fmtVa = r.args[3];
+        std::string msg = fmtVa ? ReadStrA(fmtVa, 512) : "";
+        if (!msg.empty() && msg.find("Assertion") != std::string::npos) {
+            note = "CRT onaylama hatasi baskisi";
+            // onaylama iletisini gör (açılmadan teşhis)
+            std::vector<u8> b(msg.begin(), msg.end());
+            emuWriteConsole(b);
+        } else {
+            note = "fmt yazimi (yutuldu)";
+        }
+        r.retVal = msg.size();
+    }
+    else if (f == "fwrite") {
+        // fwrite(ptr, size, nmemb, stream): veriyi oku → konsol (best effort)
+        if (r.args[0] && r.args[1] && (size_t)(r.args[1] * r.args[2]) < 4096) {
+            size_t total = (size_t)(r.args[1] * r.args[2]);
+            std::vector<u8> b(total);
+            if (emu_->ReadMem(r.args[0], b.data(), total)) {
+                // yalnızca yazdırılabilir metin akıtsın (çöp akıtma)
+                bool printable = true;
+                for (u8 c : b) if (c && (c < 9 || c > 126)) { printable = false; break; }
+                if (printable) emuWriteConsole(b);
+            }
+        }
+        r.retVal = r.args[2];
+        note = "fwrite → konsol (best effort)";
+    }
+    else if (f == "abort" || f == "_abort" || f == "exit" || f == "_exit" ||
+             f == "_exit" || f == "quick_exit") {
+        // CRT ölümcül yolu: süreç ölmeli (yoksa sonsuz onaylama döngüsü)
+        exitCode_ = 3;
+        exitRequested_ = true;
+        r.retVal = 0;
+        r.stop = true;
+        note = "CRT abort/exit — K10 cikis zinciri";
     }
     else return false;
 

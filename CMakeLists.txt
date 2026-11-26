@@ -27,6 +27,7 @@ set(_GT_LIB
 
 # ----------------------------------------------------------------------------
 # godsim motoru (engine/ — MVP_GOD_SSS_TIER_SIMULATION'dan taşınan çekirdek)
+# v3: GOD MODE (godmode) + Trace-Analyst (traceanalyst) + API kataloğu (apicatalog)
 # ----------------------------------------------------------------------------
 set(ENGINE_SRC
     engine/core/log.cpp
@@ -47,6 +48,11 @@ set(ENGINE_SRC
     engine/sim/trace2.cpp
     engine/sim/process.cpp
     engine/sim/explore.cpp
+    engine/sim/godmode.cpp
+    engine/sim/traceanalyst.cpp
+    engine/sim/apicatalog.cpp
+    engine/sim/apimonitor.cpp
+    engine/sim/megamode.cpp
 )
 
 # ----------------------------------------------------------------------------

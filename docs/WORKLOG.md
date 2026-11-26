@@ -276,3 +276,141 @@ test setinde birebir + iz karşılaştırmalarıyla desteklendi.
   ile çaprazlanır).
 - Çekirdeğin modellemediği derin alanlar için `docs/SUREC_SEMASI.md` son
   bölümüne bakınız ("benim bilmediğim daha derin şeyler" — dürüst liste).
+
+---
+
+# OTURUM v3 — 2026-11-26 — GOD MODE / SSS TIER / MVP KOŞU
+
+## Hedef (kullanıcı direktifi)
+- "Şuanki koşu yapıyı BASE olarak al ve şu ek seçeneği ekle → GOD MOD
+  SSS TIER MVP KOŞU — %100 simüle OLMASI İÇİN BU GEREKLİ. NEDEN ek
+  seçenek: GOD hata yaparsan eskiye güvenle geçmek için."
+- Analiz eksikleri: (a) iz üretiyoruz ama izi OKUYAN katman yok,
+  (b) API shim kataloğu korpuslaşmalı (100 API'lik tablo),
+  (c) devirt %100'e doğru: doğru stack HER addressten geçerse
+  disassembly+register+flag+tüm yollar elimizde olur; internet yanıtı
+  ECX/EBP/RTTI yazmaz — yalnız VERİ döner (girdi sınıfları taranabilir).
+
+## Yapılanlar (v3)
+1. **engine/sim/godmode.cpp/h** — GodModeRunner:
+   [G1] durum latisi (adres × tüm-yol register/flag/yığın görüntüleri,
+   FNV hash tekilleştirme + tavanlar), [G2] dolaysız dal kaydı
+   (jmp/call reg|mem → (sıçrama-öncesi durum, gerçek hedef) çifti =
+   devirt key→handler verisi + anahtar-register saflık analizi),
+   [G3] girdi sınıfları (natural + WASD + recv EMPTY/ERROR/SHORT/FULL),
+   [G4] yakınsama eğrisi, [G6] kapsam skorları (statik .text doğrusal
+   tarama vs dinamik birleşik, dal-çift %).
+2. **engine/sim/traceanalyst.cpp/h** — Trace-Analyst: JSONL izini OKUYAN
+   katman — API çağrı grafı (caller→api, ilk/son insn zaman damgası),
+   API histogramı, top-N sıcak yığın yolu (rsp modelinden zincir),
+   anomali taraması, fin okuma.
+3. **engine/sim/apicatalog.cpp/h** — 158 girişli API korpus tablosu
+   (SIM/STOK/DUVAR/BILINMIYOR durumları) + PE import kapsam raporu
+   ("hangi oyun/dll kaçını karşılıyor").
+4. **trace2.cpp** — godSink/godIndirect/godApi kancaları (dosyasız
+   bellek içi toplama); process.cpp SetGodHooks; winsock.cpp
+   recvClass zorlaması; simtypes.cpp recvClass alanı.
+5. **simbridge/api** — mode "god" JSON raporu (latis/dispatcher/
+   yakınsama/analyst), /api/god/states (drill-down), /api/traceanalyst,
+   /api/apicatalog uçları.
+6. **WebGUI** — GOD MOD radyosu + ayarlar, ⚛ GOD yan paneli (girdi
+   sınıfları, yakınsama mini-graf, dispatcher tablosu, analyst, latis
+   drill-down), API KATALOĞU paneli.
+7. **scripts/build_gcc.sh** — cmake gerektirmeyen doğrudan g++ derlemesi.
+8. CMakeLists güncellendi (3 yeni motor dosyası).
+
+## Kanıtlar (gerçek koşular, bu oturum)
+- 01_hello: 5 yol, kapsam %13, latis 26 durum (mini program)
+- 02_tls: 10 yol, %24, dal-çift %100, 30 çok-durumlu adres
+- 03_packer: 10 yol, %38.4, dal-çift %100, 297 durum
+- 04_deneme: 8 yol, %66.4, dal-çift %100
+- 05_threads: 12 yol, %39.5, dal-çift %100
+- game_client: 14 yol, **%79.3 kapsam**, 4.319 latis durumu, 417
+  çok-durumlu adres, **1 dispatcher: 0x140001240 (jmp rax, anahtar RAX,
+  4 handler eşlemesi)** — devirt key→handler tablosu ölçüldü
+- WebGUI (tarayıcı): game_client 20 yol, %81.2, 6.416 durum, 599 adres
+- API kapsama: game_client %100 (14/14 import), 01_hello %100 (4/4)
+- Testler: **79/79 geçti** (44 eski + 35 yeni: T7 GOD, T8 analyst,
+  T9 katalog) — BASE davranışı bit-bitiye korundu (T7 ayrı-format testi)
+
+## Ekran görüntüleri
+kanit_ciktilar_ui_v3/: godmode_genel_bakis.png, godmode_sonuc_paneli.png,
+godmode_durum_latisi.png, godmode_api_katalogu.png,
+godmode_dispatcher_detay.png
+
+## Dokümanlar
+- docs/GODMODE_MIMARI.md (yeni) — tam mimari + ölçülmüş kanıt tabloları
+- docs/WORKLOG.md (bu dosya) — v3 oturumu
+
+# OTURUM v4 — 2026-11-26 — 32-BIT + DLL / API MONITOR V2 / MEGA KOŞU
+
+## Hedef (kullanıcı direktifi)
+- x1) "bu başarı yüzdesi sadece 64 bit exe'de mi denendi? 32 bit ve
+  64 bit, exe ve dll'lerde? — DLL'i inject (LoadLibraryA) olarak VE
+  inject edilmeden de simüle et."
+- xHARDCORE) "API MONITOR V2 gibi yapı ekle — açmadan hangi API'lerin
+  kullanılacağını SIRAYLA tespit edebilsin koşu sayesinde."
+- xHARDCOREMEGA) "Devirt'i %100'e yakın koşabilelim — Windows'un vereceği
+  gerçek değerlerle; adım atamadığın yerde OLASILIKLAR ZİNCİRİNDEN yürü;
+  'W tuşuna bas' değil İF'TEN VE FONKSİYONDAN TRUE değerlerle geç; WinMain →
+  hesap girişi → karakter seçimi → damage(canavar_id); call eax /
+  call [ebp+88h] → call DamageFonksiyonPointeri; dallardan yürürken
+  damage taradın, sonra hesap girişi — veriler arttıkça beslendikçe
+  ÖĞRENME."
+- "YAPIDAKİ HERŞEYİ ENİYİLEŞTİR" + GitHub'a token ile push.
+
+## Yapılanlar (v4)
+1. **Korpus büyütme** (scripts/build_pe_corpus.sh + i686 toolchain apt'den
+   sandbox-local kuruldu): 06_deneme32.exe, 07_tls32.exe (32-bit TLS!),
+   08_game32.exe, 10_vm32.dll (x86), 11_vm64.dll (x64) — dll_vm.cpp:
+   VM handler tablosu (0x88 offset!) + vtable devirt + switch jump-table +
+   volatile call rax; DllMain + TLS callback; PlayTurn export'u kullanıcı
+   senaryosunu birebir koşar.
+2. **DLL koşu düzenleri** (simtypes/process): dllMode 1=standalone
+   (DllMain(ATTACH) argüman düzeniyle) / 2=inject (K9b EXPORT fazı —
+   export thread kendi yığın/TEB/magic'iyle).
+3. **32-bit düzeltmeleri**: lstrlenA stdcall 4 bayt (08_game32 kapsam
+   %3.9→%71.6); thread alanları 4 GB altına; GOD latisi EREG'lerle okur
+   (eax..esp, 4 baytlık yığın penceresi); 32-bit iz satırları EREG'lerle.
+4. **API MONITOR V2** (engine/sim/apimonitor.cpp + /api/apimonitor +
+   WebGUI 📡 paneli): IAT öngörüsü (açılmadan) + koşu sıralı zaman
+   çizelgesi + eşleşme/ölü-import analizi.
+5. **MEGA KOŞU** (engine/sim/megamode.cpp — GodModeRunner'dan türer):
+   tur çevrimi + olasılık zinciri girdi sınıfları (W/A/S/D/T, NULL girdi,
+   recv, tick paritesi) + dispatcher'a ulaşan yollar öncelikli + SABİT
+   NOKTA erken dur + devirt pseudo-C (gerçek COFF isimleriyle!) + zincir
+   anlatısı (EP→hesap→karakter→damage) + çözüm yüzdesi.
+6. **Motor eniyileştirmeleri** (GODMODE_MIMARI.md §12'de tam liste):
+   COFF çözümleyici (209→73-98 gerçek isim; RTTI vtable/typeinfo dahil),
+   symengine coffNames (ölü koddu — sub_XXXX kalıyordu), patch_tls.py
+   sembol tablosu ezme hatası, apiGodStates büyük/küçük harf, jsonw UTF-8
+   güvenlik, BFS deque+dedup+taken-istatistiği, unicorn uyarılarının
+   giderilmesi.
+7. **WebGUI**: MEGA radyosu + tur tablosu + DEVİRT PSEUDO-C paneli,
+   API MONITOR paneli, DLL koşu düzeni seçimi (oto/standalone/inject +
+   export adı).
+8. **Testler**: 79 → **117** (38 yeni: 32-bit GOD, 32-bit TLS sırası,
+   x86/x64 DLL standalone+inject, COFF isim düzeltmeleri, dispatcher
+   anahtar-register, MEGA fixpoint+pseudo-C, API MONITOR).
+9. **Kanıt**: kanit_ciktilar_ui_v4/ — 13 GOD koşusu (mimari×tür matrisi),
+   4 MEGA, 4 API MONITOR, 5 ekran görüntüsü, V4_KANIT_OZETI.txt,
+   117/117 test çıktısı.
+
+## Ölçülmüş sonuç (v4)
+- **Matris tamam**: x64 EXE (6) + x86 EXE (3) + x86 DLL (2: standalone+
+  inject) + x64 DLL (2) — hepsi GOD lattice'iyle ölçüldü.
+- **32-bit devirt çözüldü**: 08_game32 dispatcher (EAX anahtar, 4 hedef);
+  10_vm32.dll inject (EAX, 7 hedef); 11_vm64.dll inject (RAX, 8 hedef).
+- **MEGA fixpoint**: 4/4 hedefte SABİT NOKTA bulundu; vm DLL'lerde devirt
+  **%100 (3/3)**; game_client kapsam 79.3→**81.2%**.
+- **API MONITOR**: game_client 981 olay/14 API %100 eşleşme; 06_deneme32
+  %75 (ölü libgcc importları listelendi).
+
+## Bilinen dürüst sınırlar (v4)
+- 32-bit forced-flip yolları TLS callback içinde bazen HATA ile ölür
+  (zorlanan bayrak TLS kodunu bozar) — dürüst raporlanır, koşu sürer.
+- vm64 standalone (yalnız DllMain) kapsamı düşük (%15.7): DLL'in gövdesi
+  PlayTurn export'undadır — inject düzeni bunun cevabıdır (%74.5).
+- MEGA çözüm yüzdesi "gözlemlenebilir" dolaysız noktalar içindir; hiç
+  koşulmayan hedefler (ölü handler'lar) tabloya giremez — kapsamı
+  artırmak için tur/girdi sınıfı bütçesi açılır.

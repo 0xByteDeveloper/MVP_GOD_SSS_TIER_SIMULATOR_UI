@@ -1,15 +1,5 @@
 // ============================================================================
-//  MVP_GOD_SSS_TIER_SIMULATOR_UI — src/api.cpp  (v2)
-//  v2 eklemeleri:
-//    - g_symGen oturum nesli → tam-modül disasm önbelleği oturum değişince
-//      otomatik geçersiz kılır
-//    - /api/funcs: q artık İSİM + HEX ADRES eşleşir (0x140001000 / 140001000);
-//      import thunk'ları (imp:Dll!Fn) ayrı "imports" dizisine taşındı
-//    - /api/disasmfull: TAM MODÜL disassembly (i4MGUI tarzı) — exec bölüm
-//      satır satır, 1MB/200K komut tavanı, ikili aramayla çapa, dir=after|before
-//      ile pencere pencere sonsuz kaydırma
-//    - /api/save|results|result: simülasyon sonuçlarının kalıcı kaydı
-//      (sonuclar/ altında JSON + iz), yol-geçiş koruması
+//  MVP_GOD_SSS_TIER_SIMULATOR_UI — src/api.cpp
 // ============================================================================
 #include "api.h"
 #include "jsonw.h"
@@ -18,33 +8,22 @@
 #include "decomp.h"
 #include "simbridge.h"
 #include <algorithm>
-#include <cctype>
 #include <cstdio>
 #include <cstring>
-#include <ctime>
 #include <fstream>
+#include <map>
 #include <sstream>
-#include <sys/stat.h>
-#include <dirent.h>
 
 namespace ui {
 
 // tek oturum: WebGUI'de aynı anda bir exe açık (IDA davranışı)
 static SymbolEngine g_sym;
 static bool g_loaded = false;
-static unsigned g_symGen = 0;          // v2: oturum nesli (önbellek anahtarı)
-
-// v2: son simülasyon sonucu (kayıt için tutulur)
-static std::string g_lastSim;
-static std::string g_lastSimMode;
-static bool g_hasSim = false;
 
 // açılış exe'sini oturuma taşı (main.cpp serve modunda çağırır)
 void uiSetSession(SymbolEngine&& sym) {
     g_sym = std::move(sym);
     g_loaded = true;
-    g_symGen++;                        // v2: yeni nesil → önbellek reset
-    g_hasSim = false;
 }
 
 // WebGUI konsol halkası (main.cpp kurar)
@@ -83,8 +62,6 @@ static std::string apiOpen(const HttpRequest& rq) {
         return j.str();
     }
     g_loaded = true;
-    g_symGen++;                        // v2: yeni nesil → önbellek reset
-    g_hasSim = false;
 
     JObj j;
     j.b("ok", true);
@@ -149,7 +126,6 @@ static std::string apiOpen(const HttpRequest& rq) {
 }
 
 // ------------------------------------------------------------------ /api/funcs
-// v2: q = isim VEYA hex adres eşleşmesi; import'lar ayrı dizi
 static std::string apiFuncs(const HttpRequest& rq) {
     std::string pre = needLoaded();
     if (!pre.empty()) return pre;
@@ -159,41 +135,14 @@ static std::string apiFuncs(const HttpRequest& rq) {
     std::string q = rq.qp.count("q") ? rq.qp.at("q") : "";
     std::string lq;
     for (char c : q) lq += (char)tolower((unsigned char)c);
-    u64 qva = parseAddr(q);            // v2: hex adres sorgusu (0x... veya düz hex)
 
     std::string arr;
-    std::string impArr;
-    size_t total = 0, shown = 0, impTotal = 0;
-    bool first = true, impFirst = true;
+    size_t total = 0, shown = 0;
+    bool first = true;
     for (auto& f : g_sym.functions()) {
-        bool isImport = (f.kind == "import");
-        if (isImport) {
-            // ---- Imports (IAT) grubu: fonksiyon listesinden AYRI (v2 x3) ----
-            impTotal++;
-            std::string lnm;
-            for (char c : f.name) lnm += (char)tolower((unsigned char)c);
-            bool nameHit = !lq.empty() && lnm.find(lq) != std::string::npos;
-            bool addrHit = qva && f.va == qva;
-            if (lq.empty() || nameHit || addrHit) {
-                JObj fj;
-                fj.u("va", (unsigned long long)f.va);
-                fj.u("size", (unsigned long long)f.size);
-                fj.s("name", f.name);
-                fj.s("kind", f.kind);
-                fj.s("cls", f.cls);
-                fj.s("source", f.source);
-                if (!impFirst) impArr += ",";
-                impFirst = false;
-                impArr += fj.str();
-            }
-            continue;
-        }
         std::string lnm;
         for (char c : f.name) lnm += (char)tolower((unsigned char)c);
-        // v2: isim içerir VEYA tam adres eşleşmesi
-        bool nameHit = lq.empty() || lnm.find(lq) != std::string::npos;
-        bool addrHit = qva && f.va == qva;
-        if (!nameHit && !addrHit) continue;
+        if (!lq.empty() && lnm.find(lq) == std::string::npos) continue;
         total++;
         if (total - 1 < off) continue;
         if (total - 1 >= off + n) continue;
@@ -214,9 +163,7 @@ static std::string apiFuncs(const HttpRequest& rq) {
     JObj j;
     j.n("total", (long long)total);
     j.n("shown", (long long)shown);
-    j.n("importTotal", (long long)impTotal);
     j.raw("items", "[" + arr + "]");
-    j.raw("imports", "[" + impArr + "]");
     return j.str();
 }
 
@@ -295,164 +242,6 @@ static std::string apiDisasm(const HttpRequest& rq) {
         }
         j.raw("blocks", "[" + barr + "]");
     }
-    return j.str();
-}
-
-// ------------------------------------------------------------------ /api/disasmfull
-// v2: TAM MODÜL disassembly — exec bölümün tamamı satır satır (i4MGUI tarzı).
-// Sunucu bölümü bir kez çözümleyip önbelleğe alır (g_symGen'e bağlı); istemci
-// addr çapası + dir=after|before ile pencere pencere kaydırır.
-struct FullRow {
-    u64 va = 0;
-    u32 size = 0;
-    std::string bytes, mnem, ops, comment;
-    bool isCall = false, isJmp = false, isJcc = false, isRet = false;
-    u64 target = 0;
-    u64 fnStart = 0;
-    u32 fnSize = 0;
-    std::string fnName, fnProto;
-};
-struct FullCache {
-    unsigned gen = 0;
-    std::string sec;
-    u64 startVa = 0, endVa = 0;
-    std::vector<FullRow> rows;
-    bool truncated = false;
-};
-static FullCache g_full;
-
-static void buildFullCache(const std::string& secName, u64 wantVa) {
-    g_full = FullCache{};
-    g_full.gen = g_symGen;
-    // bölüm seçimi: isim > adresi içeren exec bölüm > ilk exec bölüm
-    const UiSection* sel = nullptr;
-    if (!secName.empty()) {
-        for (auto& s : g_sym.sections())
-            if (s.name == secName && s.exec) { sel = &s; break; }
-    }
-    if (!sel && wantVa) {
-        for (auto& s : g_sym.sections())
-            if (s.exec && wantVa >= s.va && wantVa < s.va + (s.vsize ? s.vsize : s.rawsize)) { sel = &s; break; }
-    }
-    if (!sel) {
-        for (auto& s : g_sym.sections()) if (s.exec) { sel = &s; break; }
-    }
-    if (!sel) return;
-    g_full.sec = sel->name;
-    g_full.startVa = sel->va;
-    u64 span = sel->vsize ? sel->vsize : sel->rawsize;
-    if (span > 0x100000) { span = 0x100000; g_full.truncated = true; }   // 1MB tavan
-    g_full.endVa = sel->va + span;
-
-    DisasmEngine dis(g_sym);
-    auto ins = dis.range(sel->va, (u32)span, 200000);                     // 200K komut tavanı
-    if (ins.size() >= 200000) g_full.truncated = true;
-    g_full.rows.reserve(ins.size());
-    for (auto& in : ins) {
-        FullRow r;
-        r.va = in.va; r.size = in.size;
-        r.bytes = in.bytes; r.mnem = in.mnem; r.ops = in.ops; r.comment = in.comment;
-        r.isCall = in.isCall; r.isJmp = in.isJmp; r.isJcc = in.isJcc; r.isRet = in.isRet;
-        r.target = in.target;
-        const UiFunction* fn = g_sym.funcContaining(in.va);
-        if (fn) {
-            r.fnStart = fn->va; r.fnSize = fn->size;
-            r.fnName = fn->name; r.fnProto = fn->proto;
-        }
-        g_full.rows.push_back(std::move(r));
-    }
-}
-
-static std::string apiDisasmFull(const HttpRequest& rq) {
-    std::string pre = needLoaded();
-    if (!pre.empty()) return pre;
-    std::string sec = rq.qp.count("sec") ? rq.qp.at("sec") : "";
-    u64 addr = parseAddr(rq.qp.count("addr") ? rq.qp.at("addr") : "");
-    size_t n = rq.qp.count("n") ? strtoull(rq.qp.at("n").c_str(), nullptr, 10) : 200;
-    if (!n || n > 2000) n = 200;
-    std::string dir = rq.qp.count("dir") ? rq.qp.at("dir") : "after";
-
-    // önbellek: nesil farklı VEYA bölüm değişti VEYA çapa başka exec bölümde → yeniden kur
-    bool needBuild = (g_full.gen != g_symGen) || g_full.rows.empty();
-    if (!needBuild && !sec.empty() && sec != g_full.sec) needBuild = true;
-    if (!needBuild && addr && (addr < g_full.startVa || addr >= g_full.endVa)) needBuild = true;
-    if (needBuild) buildFullCache(sec, addr);
-    if (g_full.rows.empty())
-        return "{\"err\":\"calistirilabilir bolum bulunamadi / disasm basarisiz\"}";
-
-    // ikili arama çapa: va >= addr olan ilk satır
-    size_t lo = 0, hi = g_full.rows.size();
-    while (lo < hi) {
-        size_t mid = (lo + hi) / 2;
-        if (g_full.rows[mid].va < addr) lo = mid + 1;
-        else hi = mid;
-    }
-    size_t idx = lo;
-    size_t from, to;
-    if (dir == "before") {
-        to = idx;
-        from = to >= n ? to - n : 0;
-    } else {
-        from = idx;
-        to = std::min(from + n, g_full.rows.size());
-    }
-
-    std::string arr;
-    {
-        bool first = true;
-        for (size_t i = from; i < to; i++) {
-            const FullRow& r = g_full.rows[i];
-            if (!first) arr += ",";
-            first = false;
-            JObj ij;
-            ij.u("va", (unsigned long long)r.va);
-            ij.u("size", (unsigned long long)r.size);
-            ij.s("bytes", r.bytes);
-            ij.s("mnem", r.mnem);
-            ij.s("ops", r.ops);
-            ij.s("comment", r.comment);
-            ij.b("isCall", r.isCall);
-            ij.b("isJmp", r.isJmp);
-            ij.b("isJcc", r.isJcc);
-            ij.b("isRet", r.isRet);
-            ij.u("target", (unsigned long long)r.target);
-            ij.u("fnStart", (unsigned long long)r.fnStart);
-            ij.u("fnSize", (unsigned long long)r.fnSize);
-            ij.s("fnName", r.fnName);
-            ij.s("fnProto", r.fnProto);
-            arr += ij.str();
-        }
-    }
-    // bölüm listesi (seçici için — her yanıtta küçük)
-    std::string sarr;
-    {
-        bool first = true;
-        for (auto& s : g_sym.sections()) {
-            if (!s.exec) continue;
-            if (!first) sarr += ",";
-            first = false;
-            JObj sj;
-            sj.s("name", s.name);
-            sj.u("va", (unsigned long long)s.va);
-            sj.u("vsize", (unsigned long long)s.vsize);
-            sarr += sj.str();
-        }
-    }
-    JObj j;
-    j.b("ok", to > from);
-    j.n("gen", (long long)g_symGen);
-    j.s("sec", g_full.sec);
-    j.u("secStart", (unsigned long long)g_full.startVa);
-    j.u("secEnd", (unsigned long long)g_full.endVa);
-    j.n("total", (long long)g_full.rows.size());
-    j.n("from", (long long)from);
-    j.n("to", (long long)to);
-    j.n("count", (long long)(to - from));
-    j.b("truncated", g_full.truncated);
-    j.b("doneAfter", to >= g_full.rows.size());
-    j.b("doneBefore", from == 0);
-    j.raw("rows", "[" + arr + "]");
-    j.raw("sections", "[" + sarr + "]");
     return j.str();
 }
 
@@ -619,200 +408,39 @@ static std::string apiSimulate(const HttpRequest& rq) {
     if ((v = jp.get("budget")).ok) o.budget = (size_t)v.num;
     if ((v = jp.get("alphabet")).ok) o.alphabet = v.str;
     if ((v = jp.get("ultraRoot")).ok) o.ultraRoot = v.str;
+    // ---- GOD MODE ayarları ----
+    if ((v = jp.get("godStatesPerAddr")).ok) o.godStatesPerAddr = (size_t)v.num;
+    if ((v = jp.get("godRecvClasses")).ok) o.godRecvClasses = v.boolean;
+    // ---- MEGA KOŞU ayarları (v4) ----
+    if ((v = jp.get("rounds")).ok) o.rounds = (size_t)v.num;
+    // ---- DLL koşu düzeni (v4) ----
+    if ((v = jp.get("dllMode")).ok) o.dllMode = (int)v.num;
+    if ((v = jp.get("dllExport")).ok) o.dllExport = v.str;
 
     // mod doğrulama
-    if (o.mode != "full" && o.mode != "ultra" && o.mode != "func" && o.mode != "explore")
-        return "{\"err\":\"gecersiz mode (full|ultra|func|explore)\"}";
+    if (o.mode != "full" && o.mode != "ultra" && o.mode != "func" &&
+        o.mode != "explore" && o.mode != "god" && o.mode != "mega")
+        return "{\"err\":\"gecersiz mode (full|ultra|func|explore|god|mega)\"}";
     if (o.mode == "func" && !o.addr)
         return "{\"err\":\"func modu icin addr gerekli\"}";
 
-    std::string res = runSimulation(g_sym, o, nullptr);
-    // v2: sonucu kayıt için tut
-    g_lastSim = res;
-    g_lastSimMode = o.mode;
-    g_hasSim = !res.empty();
-    return res;
+    return runSimulation(g_sym, o, nullptr);
 }
 
-// ------------------------------------------------------------------ /api/save
-// v2: son simülasyon sonucunu sonuclar/ altına kalıcı yaz
-// ad: YYYYMMDD_HHMMSS_<mode>_<exeBasi>_<etiket>.json (+ .trace.jsonl kopyası)
-static std::string sanitizeLabel(const std::string& in) {
-    std::string out;
-    for (char c : in) {
-        if (isalnum((unsigned char)c) || c == '_' || c == '-') out += c;
-        else out += '_';
-    }
-    if (out.size() > 40) out.resize(40);
-    return out.empty() ? "sim" : out;
-}
-
-static std::string apiSave(const HttpRequest& rq) {
+// ------------------------------------------------------------ /api/apimonitor
+// API MONITOR V2 (v4): açmadan sıralı API tespiti — statik IAT öngörüsü +
+// koşu sıralı gözlemi (POST {budget,maxIns,dllMode,dllExport})
+static std::string apiApiMonitor(const HttpRequest& rq) {
     std::string pre = needLoaded();
     if (!pre.empty()) return pre;
-    if (!g_hasSim)
-        return "{\"err\":\"once bir simülasyon çalıştırın (sonuç bellekte yok)\"}";
     JParser jp(rq.body);
-    std::string label = "sim";
+    SimOptions o;
     JValue v;
-    if ((v = jp.get("label")).ok && !v.str.empty()) label = v.str;
-    label = sanitizeLabel(label);
-
-    mkdir("sonuclar", 0777);
-
-    // zaman damgası
-    char ts[32];
-    {
-        time_t t = time(nullptr);
-        struct tm tmv;
-        localtime_r(&t, &tmv);
-        strftime(ts, sizeof ts, "%Y%m%d_%H%M%S", &tmv);
-    }
-    // exe adı (uzantısız)
-    std::string exeBase = g_sym.exePath();
-    size_t bs = exeBase.find_last_of("/\\");
-    if (bs != std::string::npos) exeBase = exeBase.substr(bs + 1);
-    size_t dot = exeBase.find_last_of('.');
-    if (dot != std::string::npos) exeBase = exeBase.substr(0, dot);
-    exeBase = sanitizeLabel(exeBase);
-
-    std::string name = std::string(ts) + "_" + g_lastSimMode + "_" + exeBase + "_" + label + ".json";
-    std::string path = "sonuclar/" + name;
-    {
-        std::ofstream f(path, std::ios::binary);
-        if (!f) return "{\"err\":\"dosya yazilamadi: " + path + "\"}";
-        f << g_lastSim;
-    }
-    // iz varsa yanına kopyala
-    std::string traceName;
-    {
-        std::ifstream tf("kanit/trace_last.jsonl", std::ios::binary);
-        if (tf) {
-            traceName = std::string(ts) + "_" + g_lastSimMode + "_" + exeBase + "_" + label + ".trace.jsonl";
-            std::ofstream of("sonuclar/" + traceName, std::ios::binary);
-            of << tf.rdbuf();
-        }
-    }
-    JObj j;
-    j.b("ok", true);
-    j.s("file", name);
-    j.s("trace", traceName);
-    j.n("bytes", (long long)g_lastSim.size());
-    j.s("mode", g_lastSimMode);
-    if (g_console)
-        g_console->push("[kayit] sonuc yazildi: sonuclar/" + name +
-                        (traceName.empty() ? "" : " (iz: " + traceName + ")"));
-    return j.str();
-}
-
-// ------------------------------------------------------------------ /api/results
-// v2: kayıtlı sonuçları listele (yeniden eskiye)
-static std::string apiResults(const HttpRequest& rq) {
-    (void)rq;
-    DIR* d = opendir("sonuclar");
-    if (!d) return "{\"items\":[]}";;
-    std::vector<std::string> names;
-    struct dirent* e;
-    while ((e = readdir(d)) != nullptr) {
-        std::string nm = e->d_name;
-        if (nm == "." || nm == "..") continue;
-        names.push_back(nm);
-    }
-    closedir(d);
-    std::sort(names.begin(), names.end());
-    std::reverse(names.begin(), names.end());   // timestamp önekli → yeniden eskiye
-
-    std::string arr;
-    bool first = true;
-    for (auto& nm : names) {
-        struct stat st;
-        if (stat(("sonuclar/" + nm).c_str(), &st) != 0) continue;
-        bool isTrace = nm.size() > 12 && nm.substr(nm.size() - 12) == ".trace.jsonl";
-        // mod: 2. '_' alanı
-        std::string mode;
-        {
-            // ad düzeni: YYYYMMDD_HHMMSS_<mode>_<exe>_<etiket>.json[.trace]
-            size_t p1 = nm.find('_');
-            size_t p2 = p1 == std::string::npos ? std::string::npos : nm.find('_', p1 + 1);
-            size_t p3 = p2 == std::string::npos ? std::string::npos : nm.find('_', p2 + 1);
-            if (p3 != std::string::npos) mode = nm.substr(p2 + 1, p3 - p2 - 1);
-        }
-        if (!first) arr += ",";
-        first = false;
-        JObj rj;
-        rj.s("name", nm);
-        rj.s("mode", mode);
-        rj.b("isTrace", isTrace);
-        rj.n("bytes", (long long)st.st_size);
-        arr += rj.str();
-    }
-    return "{\"items\":[" + arr + "]}";
-}
-
-// ------------------------------------------------------------------ /api/result
-// v2: kayıtlı sonucu oku (yol-geçiş koruması: /, \, .. reddi)
-static bool readFileText(const std::string& path, std::string& out, size_t cap) {
-    std::ifstream f(path, std::ios::binary);
-    if (!f) return false;
-    std::ostringstream ss;
-    ss << f.rdbuf();
-    out = ss.str();
-    if (out.size() > cap) out.resize(cap);
-    return true;
-}
-
-static std::string apiResult(const HttpRequest& rq) {
-    std::string name = rq.qp.count("name") ? rq.qp.at("name") : "";
-    if (name.empty()) return "{\"err\":\"name parametresi gerekli\"}";
-    if (name.find('/') != std::string::npos || name.find('\\') != std::string::npos ||
-        name.find("..") != std::string::npos)
-        return "{\"err\":\"gecersiz ad (yol gecisi reddedildi)\"}";
-    std::string path = "sonuclar/" + name;
-    struct stat st;
-    if (stat(path.c_str(), &st) != 0)
-        return "{\"err\":\"kayit bulunamadi: " + name + "\"}";
-    bool isTrace = name.size() > 12 && name.substr(name.size() - 12) == ".trace.jsonl";
-    bool raw = rq.qp.count("raw") && rq.qp.at("raw") == "1";
-
-    if (raw || !isTrace) {
-        std::string content;
-        if (!readFileText(path, content, 8u * 1024 * 1024))
-            return "{\"err\":\"okunamadi\"}";
-        JObj j;
-        j.b("ok", true);
-        j.s("name", name);
-        j.n("bytes", (long long)st.st_size);
-        j.b("isTrace", isTrace);
-        j.s("content", content);
-        return j.str();
-    }
-    // iz dosyası: ilk N satır + toplam satır sayısı
-    size_t head = rq.qp.count("head") ? strtoull(rq.qp.at("head").c_str(), nullptr, 10) : 300;
-    if (!head || head > 5000) head = 300;
-    std::ifstream f(path);
-    std::string arr;
-    std::string line;
-    size_t n = 0, total = 0;
-    bool first = true;
-    while (std::getline(f, line)) {
-        total++;
-        if (line.empty()) continue;
-        if (n < head) {
-            if (!first) arr += ",";
-            first = false;
-            arr += line;              // iz satırları zaten JSON
-            n++;
-        }
-    }
-    JObj j;
-    j.b("ok", true);
-    j.s("name", name);
-    j.n("bytes", (long long)st.st_size);
-    j.b("isTrace", true);
-    j.n("totalLines", (long long)total);
-    j.n("shown", (long long)n);
-    j.raw("lines", "[" + arr + "]");
-    return j.str();
+    if ((v = jp.get("budget")).ok) o.budget = (size_t)v.num;
+    if ((v = jp.get("maxIns")).ok) o.maxIns = (size_t)v.num;
+    if ((v = jp.get("dllMode")).ok) o.dllMode = (int)v.num;
+    if ((v = jp.get("dllExport")).ok) o.dllExport = v.str;
+    return runApiMonitor(g_sym, o, nullptr);
 }
 
 // ------------------------------------------------------------------ /api/console
@@ -864,24 +492,121 @@ static std::string apiTrace(const HttpRequest& rq) {
     return j.str();
 }
 
+// ------------------------------------------------------------------ /api/traceanalyst
+// izi OKUYAN katman: JSONL izi → API çağrı grafı + top-20 sıcak yığın yolu +
+// anomaliler + zaman damgaları (iz üretmekten daha değerli)
+static std::string apiTraceAnalyst(const HttpRequest& rq) {
+    std::string pre = needLoaded();
+    if (!pre.empty()) return pre;
+    std::string path = rq.qp.count("path") ? rq.qp.at("path")
+                                            : "kanit/trace_last.jsonl";
+    return runTraceAnalyst(g_sym, path);
+}
+
+// ------------------------------------------------------------------ /api/apicatalog
+// API shim kataloğu: 100+ API tablosu + yüklü PE kapsama raporu
+static std::string apiApiCatalog(const HttpRequest& rq) {
+    std::string pre = needLoaded();
+    if (!pre.empty()) return pre;
+    (void)rq;
+    return runApiCatalog(g_sym);
+}
+
+// ------------------------------------------------------------------ /api/god/states
+// GOD MODE durum latisi drill-down: kanit/god_states.jsonl içinden belirli
+// adrese (veya en çok durumlu adreslere) ait register/flag/yığın görüntüleri
+static std::string apiGodStates(const HttpRequest& rq) {
+    std::string pre = needLoaded();
+    if (!pre.empty()) return pre;
+
+    const char* path = "kanit/god_states.jsonl";
+    std::ifstream f(path);
+    if (!f) return "{\"err\":\"durum latisi yok (once GOD MODE kosun)\"}";
+
+    u64 addr = 0;
+    size_t limit = 8;
+    if (rq.qp.count("addr"))
+        addr = strtoull(rq.qp.at("addr").c_str(), nullptr, 0);
+    if (rq.qp.count("limit"))
+        limit = strtoull(rq.qp.at("limit").c_str(), nullptr, 10);
+    if (!limit || limit > 64) limit = 8;
+
+    if (addr) {
+        // o adresin durum satırları
+        // v4 düzeltmesi: god_states.jsonl adresi KÜÇÜK harf (%llx) yazar —
+        // v3 büyük harf (%llX) arıyordu → hex harfli adreslerde drill-down
+        // hep boş dönüyordu. Artık büyük/küçük harf duyarsız.
+        std::string line, arr;
+        size_t n = 0;
+        bool first = true;
+        char addrStr[32];
+        snprintf(addrStr, sizeof addrStr, "0x%llx", (unsigned long long)addr);
+        std::string needle = "\"addr\":\"" + std::string(addrStr) + "\"";
+        auto ciFind = [](const std::string& hay, const std::string& nd) {
+            if (nd.size() > hay.size()) return std::string::npos;
+            for (size_t p = 0; p + nd.size() <= hay.size(); p++) {
+                size_t k = 0;
+                while (k < nd.size() &&
+                       tolower((unsigned char)hay[p + k]) == tolower((unsigned char)nd[k])) k++;
+                if (k == nd.size()) return p;
+            }
+            return (size_t)std::string::npos;
+        };
+        while (std::getline(f, line)) {
+            if (ciFind(line, needle) == std::string::npos) continue;
+            if (n++ >= limit) break;
+            if (!first) arr += ",";
+            first = false;
+            arr += line;
+        }
+        return "{\"addr\":\"" + std::string(addrStr) + "\",\"rows\":" +
+               (n ? "[" + arr + "]" : "[]") + "}";
+    }
+
+    // özet: addr → durum sayısı (en çok durumlu ilk 40 adres)
+    std::map<u64, size_t> counts;
+    std::string line;
+    while (std::getline(f, line)) {
+        size_t p = line.find("\"addr\":\"");
+        if (p == std::string::npos) continue;
+        size_t q = line.find('"', p + 8);
+        if (q == std::string::npos) continue;
+        u64 a = strtoull(line.substr(p + 8, q - p - 8).c_str(), nullptr, 0);
+        counts[a]++;
+    }
+    std::vector<std::pair<u64, size_t>> v(counts.begin(), counts.end());
+    std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.second > b.second; });
+    if (v.size() > 40) v.resize(40);
+    std::string arr;
+    for (size_t i = 0; i < v.size(); i++) {
+        if (i) arr += ",";
+        char b[96];
+        snprintf(b, sizeof b, "{\"addr\":\"0x%llX\",\"states\":%zu}",
+                 (unsigned long long)v[i].first, v[i].second);
+        arr += b;
+    }
+    return "{\"total\":" + std::to_string(counts.size()) + ",\"top\":" +
+           (v.empty() ? "[]" : "[" + arr + "]") + "}";
+}
+
 // ------------------------------------------------------------------ kayıtlar
 void registerRoutes(HttpServer& srv) {
-    srv.routes["/api/open"]        = [](const HttpRequest& rq) { return apiOpen(rq); };
-    srv.routes["/api/funcs"]       = [](const HttpRequest& rq) { return apiFuncs(rq); };
-    srv.routes["/api/disasm"]      = [](const HttpRequest& rq) { return apiDisasm(rq); };
-    srv.routes["/api/disasmfull"]  = [](const HttpRequest& rq) { return apiDisasmFull(rq); };
-    srv.routes["/api/decompile"]   = [](const HttpRequest& rq) { return apiDecompile(rq); };
-    srv.routes["/api/sections"]    = [](const HttpRequest& rq) { return apiSections(rq); };
-    srv.routes["/api/strings"]     = [](const HttpRequest& rq) { return apiStrings(rq); };
-    srv.routes["/api/modules"]     = [](const HttpRequest& rq) { return apiModules(rq); };
-    srv.routes["/api/info"]        = [](const HttpRequest& rq) { return apiInfo(rq); };
-    srv.routes["/api/symbol"]      = [](const HttpRequest& rq) { return apiSymbol(rq); };
-    srv.routes["/api/simulate"]    = [](const HttpRequest& rq) { return apiSimulate(rq); };
-    srv.routes["/api/save"]        = [](const HttpRequest& rq) { return apiSave(rq); };
-    srv.routes["/api/results"]     = [](const HttpRequest& rq) { return apiResults(rq); };
-    srv.routes["/api/result"]      = [](const HttpRequest& rq) { return apiResult(rq); };
-    srv.routes["/api/console"]     = [](const HttpRequest& rq) { return apiConsole(rq); };
-    srv.routes["/api/trace"]       = [](const HttpRequest& rq) { return apiTrace(rq); };
+    srv.routes["/api/open"]      = [](const HttpRequest& rq) { return apiOpen(rq); };
+    srv.routes["/api/funcs"]     = [](const HttpRequest& rq) { return apiFuncs(rq); };
+    srv.routes["/api/disasm"]    = [](const HttpRequest& rq) { return apiDisasm(rq); };
+    srv.routes["/api/decompile"] = [](const HttpRequest& rq) { return apiDecompile(rq); };
+    srv.routes["/api/sections"]  = [](const HttpRequest& rq) { return apiSections(rq); };
+    srv.routes["/api/strings"]   = [](const HttpRequest& rq) { return apiStrings(rq); };
+    srv.routes["/api/modules"]   = [](const HttpRequest& rq) { return apiModules(rq); };
+    srv.routes["/api/info"]      = [](const HttpRequest& rq) { return apiInfo(rq); };
+    srv.routes["/api/symbol"]    = [](const HttpRequest& rq) { return apiSymbol(rq); };
+    srv.routes["/api/simulate"]  = [](const HttpRequest& rq) { return apiSimulate(rq); };
+    srv.routes["/api/console"]   = [](const HttpRequest& rq) { return apiConsole(rq); };
+    srv.routes["/api/trace"]     = [](const HttpRequest& rq) { return apiTrace(rq); };
+    srv.routes["/api/traceanalyst"] = [](const HttpRequest& rq) { return apiTraceAnalyst(rq); };
+    srv.routes["/api/apicatalog"]   = [](const HttpRequest& rq) { return apiApiCatalog(rq); };
+    srv.routes["/api/god/states"]   = [](const HttpRequest& rq) { return apiGodStates(rq); };
+    srv.routes["/api/apimonitor"]   = [](const HttpRequest& rq) { return apiApiMonitor(rq); };
 }
 
 } // namespace ui

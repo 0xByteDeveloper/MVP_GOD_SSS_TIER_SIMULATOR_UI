@@ -32,7 +32,7 @@ if [ ! -d .git ]; then
 fi
 git add -A
 git -c user.name="0xByteDeveloper" -c user.email="0xbytedeveloper@users.noreply.github.com" \
-    commit -m "MVP_GOD_SSS_TIER_SIMULATOR_UI — GOD SSS TIER WebGUI (PDB+PDBless+COFF füzyonu, K0-K10, ULTRA, sadece-fonksiyon modu)" || true
+    commit -m "v4: 32-bit+DLL koşuları (standalone/inject) + API MONITOR V2 (sıralı tespit) + MEGA KOŞU (fixpoint devirt, pseudo-C) + 9 motor düzeltmesi (117/117 test)" || true
 
 # token yalniz process ortaminda kullanilir — diske YAZILMAZ
 git push "https://x-access-token:${GH_TOKEN}@github.com/0xByteDeveloper/MVP_GOD_SSS_TIER_SIMULATOR_UI.git" "$BRANCH"

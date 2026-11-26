@@ -347,3 +347,126 @@ func     : K0–K7 kurulur; RIP seçili FONKSİYONA yönlenir (EP atlanır);
 explore  : full zincir + dal zorlama (JCC flag çevirimi) + girdi alfabesi
            (WASDT) + yol bütçesi → yol listesi, kaplama, birleşik kapsam
 ```
+
+---
+
+# v3 EKİ — GOD MODE / SSS TIER / MVP KOŞU (2026-11-26)
+
+Base K0-K10 zinciri DEĞİŞMEDİ. Üstüne "%100 gözlemlenebilirlik" katmanı
+eklendi (ayrı mod — geri dönüş güvenli). Ayrıntılı mimari:
+**docs/GODMODE_MIMARI.md**.
+
+```
+                    ┌────────────────────────────────────────────────┐
+                    │            GOD MODE KOŞU DÖNGÜSÜ              │
+                    └────────────────────────────────────────────────┘
+   görev kuyruğu: [doğal] [recv:EMPTY] [recv:ERROR] [recv:SHORT]
+                  [recv:FULL] + BFS dal-çevirme görevleri (bütçeye kadar)
+        │
+        ▼  her görev = TAM K0-K10 koşusu (SimProcess)
+   ┌───────────────────────────────────────────────────────────────┐
+   │ FullTracer kancaları (dosyasız bellek-içi toplama):          │
+   │  godSink      → her komutta 16 GPR+EFLAGS+yığın penceresi    │
+   │  godIndirect  → jmp/call reg|mem: (durum → gerçek hedef)     │
+   │  godApi       → dll!func(caller) + komut-zaman damgası       │
+   └───────────────────────────────────────────────────────────────┘
+        │                    │                        │
+        ▼                    ▼                        ▼
+  [G1] DURUM LATİSİ   [G2] DEVİRT KENARLARI    [G5] TRACE-ANALYST
+  addr → {regs,flags, (site,key-reg,hedef)      API çağrı grafı,
+  stack} kümesi       = key→handler TABLOSU     sıcak yığın yolları,
+  (hash tekilleştir)  (anahtar saflık analizi)  anomaliler
+        │                    │
+        └────────┬───────────┘
+                 ▼
+  [G6] SKORLAR: kapsam% (dinamik/statik .text) | dal-çift% |
+       çok-durumlu adres | dispatcher adayları | yakınsama eğrisi
+                 │
+                 ▼
+  kanit/god_states.jsonl + kanit/godmode_trace.jsonl + JSON rapor
+  (WebGUI ⚛ GOD paneli: latis drill-down + dispatcher tablosu)
+```
+
+## Ölçülmüş sonuç (kanıt: kanit_ciktilar_ui_v3/GODMODE_KANIT_OZETI.txt)
+
+| PE | yol | kapsam% | dal-çift% | latis durum | çoklu | dispatcher |
+|---|---|---|---|---|---|---|
+| 02_tls | 10 | 24.0 | 100 | 114 | 30 | 0 |
+| 03_packer | 10 | 38.4 | 100 | 233 | 11 | 0 |
+| 04_deneme | 8 | 66.4 | 100 | 104 | 13 | 0 |
+| 05_threads | 12 | 39.5 | 100 | 159 | 12 | 0 |
+| game_client | 14 | 79.3 | 68.4 | 4.319 | 417 | 1 (jmp rax, anahtar RAX, 4 handler) |
+
+API kapsama kataloğu: tüm korpus %100 (158 girişli tablo).
+Testler: 79/79 (44 eski + 35 yeni).
+
+---
+
+# v4 EKİ — 32-BIT + DLL KOŞU / API MONITOR V2 / MEGA KOŞU (2026-11-26)
+
+Base K0-K10 ve GOD MODE zinciri DEĞİŞMEDİ. Üç yeni katman eklendi.
+
+## DLL koşu düzenleri (SimConfig.dllMode)
+
+```
+ PE bir DLL ise (IMAGE_FILE_DLL):
+
+ [1] STANDALONE ("bir sürece inject edilmeden" — i4mconsole yolu)
+     K0-2 kernel ─► K4-6 loader ─► K7 TLS(ATTACH) ─► K8-9: EP = DllMain
+     argümanlar: x64  RCX=hinstDLL(ImageBase) RDX=fdwReason(1) R8=reserved
+                 x86  [esp+4]=hinstDLL [esp+8]=reason [esp+12]=reserved
+     DllMain ret ─► magic sayfa ─► K10 TLS(DETACH) — bitti.
+
+ [2] INJECT (CreateRemoteThread(LoadLibraryA) sonrası akış)
+     … [1] ile aynı … DllMain ret (EP-RETTI)
+        └─► K9b EXPORT: export thread'i doğar (kendi yığını + TEB'i +
+             magic sayfası) → PlayTurn(ctx) koşar → ret → thread ölür
+        └─► K10 TLS(DETACH)
+     Kanıt (11_vm64.dll + PlayTurn): "[VM] hesap girisi → karakter
+     secimi → damage(monsterId=36) → GOBLIN hp -25 …" TAM KOŞTU.
+```
+
+x86-32 thread alanları (4 GB altında — 32-bit kod üstünü adresleyemez):
+yığın 0x7B000000…, TEB 0x7E000000…, magic 0x7A000000… (Emulator::
+InThreadMagic iki pencereyi de tanır).
+
+## API MONITOR V2 (açmadan sıralı tespit)
+
+```
+ [M1] AÇMADAN ÖNGÖRÜ   PE import tablosu (IAT sırası)
+        │              + katalog durumu (SIM/STOK/DUVAR/BILINMIYOR)
+        ▼
+ [M2] KOŞU GÖZLEMİ    her API olayı: (insn zamanı, caller, dll!func,
+        │              4 argüman, dönüş) → SIRALI zaman çizelgesi
+        ▼
+ [M3] EŞLEŞME         öngörülenin % kaçı koşuldu + ölü importlar
+```
+Ölçüm: game_client — 14 öngörü, 981 olay, 14 benzersiz, %100 eşleşme.
+
+## MEGA KOŞU (xHARDCOREMEGA — fixpoint devirt)
+
+```
+ tur 0: [doğal] [recv:EMPTY/ERROR/SHORT/FULL] ──────► latis + kenar topla
+   │                                                      │
+   │  ▼  her tur: koş → YENİ durum/hedef/kenar/kapsam ölç   │
+   │  │                                                     ▼
+   │  ├── [X3] dolaysız çağrıya ULAŞAN konfigürasyonların ► hiQ (öncelik)
+   │  ├── [X2] olasılık zinciri sınıfları: tur 1 → keys:W/A/S/D/T + NULL
+   │  │        tur 2 → tick:odd (GetTickCount paritesi)
+   │  └── [X4] yeni bilgi SIFIR ise: SABİT NOKTA — öğrenme doydu, DUR
+   ▼
+ [X5] DEVİRT: her (site,key,hedef) → anahtar saflığı
+      "call rax" ─► switch (rax) { case …: H_DamageGoblin(vm_ctx); }
+      (hedefler COFF sembollerinden GERÇEK isimlerle)
+ [X6] ZİNCİR: EP → hesap girişi → karakter seçimi → damage(canavar_id)
+      (insn damgalı; API çağrıları + çözülmüş dolaysız çağrılar)
+```
+
+Ölçüm: vm64.dll inject — tur 2'de FIXPOINT, devirt 3/3 = %100;
+game_client — tur 3'te FIXPOINT, kapsam %81.2 (GOD: 79.3), devirt 1/1.
+
+## v4 mimari × tür matrisi (kullanıcı x1'in cevabı)
+
+GOD MODE: 6×x64 EXE + 3×x86 EXE + x86 DLL (standalone %16.3 / inject
+%69.6) + x64 DLL (standalone %15.7 / inject %74.5) — latis + dispatcher
+çözümü hepsinde. Dispatcher anahtarları: x64 RAX, x86 EAX.

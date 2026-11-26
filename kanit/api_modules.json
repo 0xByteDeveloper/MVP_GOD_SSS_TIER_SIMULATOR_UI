@@ -1,1 +1,0 @@
-{"items":[{"dll":"KERNEL32.dll","count":4,"funcs":["ExitProcess","GetStdHandle","Sleep","WriteFile"]}]}

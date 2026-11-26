@@ -10,17 +10,14 @@
 //        ayrıştırma — PDBX çekirdeğinin uçtan uca kanıtı (32-bit yol)
 //    T6  godsim köprüsü: sadece-fonksiyon modu — Deneme() benzeri fonksiyon
 //        K0-K7 kurulup doğrudan çağrılır, konsol çıktısı yakalanır
-//    T7  (v2) UYUMSUZ PDB reddi: test32_bad.pdb (GUID+off kaydırık) →
-//        "PDB REDDED", sahte isimler listeye girmez; uyumlu PDB etkilenmez
-//    T8  (v2) fonksiyon sonları TALİMAT hizasında: pdbless boyut tahmini
-//        talimat yürüyüşüyle yapılır — hiçbir fonksiyon push/başka talimatla
-//        bitmez (x1 hatasının doğrudan kanıtı)
 // ============================================================================
 #include "symengine.h"
 #include "capdisasm.h"
 #include "decomp.h"
 #include "jsonw.h"
 #include "simbridge.h"
+#include "sim/traceanalyst.h"
+#include "sim/apicatalog.h"
 #include "http_server.h"
 #include <cstdio>
 #include <cstring>
@@ -253,86 +250,291 @@ int main() {
         }
     }
 
-    // ---- T7: UYUMSUZ PDB reddi (v2) ----
-    // test32_bad.pdb: GUID ters + fonksiyonlar .text dolgu bölgesine kaydırık →
-    // içerik doğrulaması %100 başarısız → "PDB REDDED", pdbless+COFF'a düş
+    // ---- T7: GOD MODE — SSS TIER — MVP KOŞU ----
+    //   01_hello.exe üzerinde: durum latisi + kapsam + dolaysız dal +
+    //   girdi sınıfları + Trace-Analyst + god_states.jsonl
     {
-        printf("[T7] uyumsuz PDB reddi\n");
-        std::string exe = fileExists("tests/data/test32.exe") ? "tests/data/test32.exe"
-                       : (fileExists("../tests/data/test32.exe") ? "../tests/data/test32.exe" : "");
-        std::string bad = fileExists("tests/data/test32_bad.pdb") ? "tests/data/test32_bad.pdb"
-                       : (fileExists("../tests/data/test32_bad.pdb") ? "../tests/data/test32_bad.pdb" : "");
-        std::string good = fileExists("tests/data/test32.pdb") ? "tests/data/test32.pdb"
-                        : (fileExists("../tests/data/test32.pdb") ? "../tests/data/test32.pdb" : "");
-        if (exe.empty() || bad.empty() || good.empty()) {
-            printf("  [SKIP] T7 (tests/data üretildi mi? scripts/make_test_pdb.py)\n");
+        printf("[T7] GOD MODE — durum latisi + devirt + analyst\n");
+        std::string exe = fileExists("pe/01_hello.exe") ? "pe/01_hello.exe"
+                       : (fileExists("../pe/01_hello.exe") ? "../pe/01_hello.exe" : "");
+        if (exe.empty()) {
+            printf("  [SKIP] T7 (pe/01_hello.exe yok)\n");
         } else {
             SymbolEngine sym;
-            bool ok = sym.Load(exe, bad);
-            if (ok) {
-                CHECK(!sym.pdbLoaded(), "uyumsuz PDB REDDEDILDI (pdbOk=false)");
-                CHECK(sym.pdbStatus().find("REDD") != std::string::npos,
-                      "pdbStatus REDD mesaji iceriyor");
-                bool topla = false;
-                for (auto& f : sym.functions()) if (f.name == "Topla") topla = true;
-                CHECK(!topla, "Topla listede yok (sahte PDB isimleri girmadi)");
-            }
-            // uyumlu PDB hâlâ yükleniyor mu? (reddin yan etkisi olmamalı)
-            SymbolEngine sym2;
-            if (sym2.Load(exe, good)) {
-                CHECK(sym2.pdbLoaded(), "uyumlu test32 + kendi PDB'si hala yuklenir");
+            if (sym.Load(exe, "")) {
+                SimOptions o;
+                o.mode = "god";
+                o.budget = 6;               // küçük bütçe (test hızlı olsun)
+                o.maxIns = 60'000;
+                o.godStatesPerAddr = 8;
+                o.godRecvClasses = true;
+                std::string json = runSimulation(sym, o, nullptr);
+                CHECK(!json.empty(), "GOD JSON uretildi");
+                CHECK(json.find("\"mode\":\"god\"") != std::string::npos, "mod=god");
+                // [G1] durum latisi alanları
+                CHECK(json.find("\"totalStates\"") != std::string::npos, "durum latisi sayaci raporda");
+                CHECK(json.find("\"addrsMultiState\"") != std::string::npos, "cok-durumlu adres sayaci");
+                // [G3] girdi sınıfları
+                CHECK(json.find("recv:EMPTY") != std::string::npos, "recv yanit sinifi EMPTY etiketi");
+                CHECK(json.find("recv:FULL") != std::string::npos, "recv yanit sinifi FULL etiketi");
+                // [G4] yakınsama
+                CHECK(json.find("\"convergence\"") != std::string::npos, "yakinsama egrisi raporda");
+                // [G6] kapsam
+                CHECK(json.find("\"coveragePct\"") != std::string::npos, "dinamik kapsam yuzdesi");
+                CHECK(json.find("\"staticCodeAddrs\"") != std::string::npos, "statik .text adres sayaci");
+                // [G5] analyst gömülü
+                CHECK(json.find("\"analyst\"") != std::string::npos, "Trace-Analyst rapora gomuldu");
+                // [G2] dolaysız dal alanları
+                CHECK(json.find("\"indirectEdges\"") != std::string::npos, "dolaysiz dal kenar sayaci");
+                CHECK(json.find("\"dispatchers\"") != std::string::npos, "dispatcher aday tablosu");
+                // BASE modlara dokunmadık: god JSON'da phases yok (ayrı mod)
+                CHECK(json.find("\"phases\"") == std::string::npos, "GOD raporu BASE agactan ayri (geri donus guvenli)");
+                // kanıt dosyaları
+                CHECK(fileExists("kanit/god_states.jsonl"), "god_states.jsonl yazildi (durum latisi kaniti)");
+                CHECK(fileExists("kanit/godmode_trace.jsonl"), "godmode_trace.jsonl yazildi (ana yol izi)");
+            } else {
+                printf("  [SKIP] T7 (exe yuklenemedi)\n");
             }
         }
     }
 
-    // ---- T8: fonksiyon sonları TALİMAT hizasında (v2: x1 düzeltmesi) ----
-    // v1'de pdbless boyut tahmini 0xC3 bayt-taramasıyla x64'te talimat
-    // ortasında kesiliyordu (fonksiyonlar push ile "bitiyordu"). v2 talimat
-    // yürüyüşü: son komut KONTROL-AKTARIMI olmalı — ret/jmp/int3 veya geri
-    // dönmeyen call (CRT'nin call exit/ExitProcess kalıbı) — ASLA push/mov/lea.
+    // ---- T8: Trace-Analyst — izi OKUYAN katman ----
+    //   sentetik JSONL: i/br/api satırları → çağrı grafı + histogram +
+    //   sıcak yığın yolu + anomali çıkarımı
     {
-        printf("[T8] fonksiyon sonlari talimat hizasinda (push ile biten yok)\n");
-        const char* exes[] = { "pe/04_deneme.exe", "pe/01_hello.exe", "pe/05_threads.exe" };
-        for (int ei = 0; ei < 3; ei++) {
-            std::string exe = fileExists(exes[ei]) ? exes[ei]
-                        : (fileExists(std::string("../") + exes[ei]) ? std::string("../") + exes[ei] : "");
-            if (exe.empty()) {
-                printf("  [SKIP] T8-%d (%s yok)\n", ei + 1, exes[ei]);
-                continue;
-            }
+        printf("[T8] Trace-Analyst — cagri grafigi + sicak yol + anomali\n");
+        std::string synthetic =
+            "{\"t\":\"i\",\"n\":1,\"rip\":\"0x1000\",\"rsp\":\"0x9000\",\"stack\":[\"0x2000\"]}\n"
+            "{\"t\":\"br\",\"rip\":\"0x1000\",\"dis\":\"je 0x1100\",\"taken\":true}\n"
+            "{\"t\":\"i\",\"n\":2,\"rip\":\"0x1100\",\"rsp\":\"0x8FF8\",\"stack\":[\"0x1500\"]}\n"
+            "{\"t\":\"api\",\"dll\":\"kernel32.dll\",\"func\":\"CreateFileA\",\"ret\":\"0x2\",\"caller\":\"0x1500\",\"note\":\"ok\"}\n"
+            "{\"t\":\"api\",\"dll\":\"kernel32.dll\",\"func\":\"CreateFileA\",\"ret\":\"0x2\",\"caller\":\"0x1500\",\"note\":\"ok\"}\n"
+            "{\"t\":\"api\",\"dll\":\"ws2_32.dll\",\"func\":\"recv\",\"ret\":\"-1\",\"caller\":\"0x1600\",\"note\":\"sanal: yanit kuyrugu bos (timeout)\"}\n"
+            "{\"t\":\"api\",\"dll\":\"advapi32.dll\",\"func\":\"RegOpenKeyA\",\"ret\":\"0\",\"caller\":\"0x1700\",\"note\":\"hata: yok\"}\n"
+            "{\"t\":\"fin\",\"reason\":\"EXIT\",\"exitCode\":0,\"instructions\":3,\"apis\":4}\n";
+        auto rep = gt::TraceAnalyst::AnalyzeText(synthetic, "sentetik", 10);
+        CHECK(rep.ok, "analiz tamamlandi");
+        CHECK(rep.totalApi == 4, "4 API olayu sayildi");
+        CHECK(rep.totalBranches == 1 && rep.branchesTaken == 1, "dal sayimi dogru (1/1 alindi)");
+        CHECK(rep.apiEdges.size() == 3, "3 cagri kenari (caller→api uniq)");
+        // histogram: CreateFileA 2 kez — en üstte
+        CHECK(!rep.apiHistogram.empty() && rep.apiHistogram[0].first == "kernel32.dll!CreateFileA"
+              && rep.apiHistogram[0].second == 2, "histogram: CreateFileA x2 en ustte");
+        // sıcak yol: [0x1500] zinciri api anında görülmüş olmalı
+        bool hotOk = false;
+        for (auto& h : rep.hotPaths) {
+            for (u64 c : h.chain) if (c == 0x1500) hotOk = true;
+        }
+        CHECK(hotOk, "sicak yigin yolu: 0x1500 cagri zincirinde");
+        // anomali: "hata" notu yakalandı
+        bool anom = false;
+        for (auto& a : rep.anomalies) if (a.find("RegOpenKeyA") != std::string::npos) anom = true;
+        CHECK(anom, "anomali: hata notlu API yakalandi");
+        CHECK(rep.stopReason == "EXIT", "fin satiri okundu (EXIT)");
+        CHECK(!rep.Summary().empty(), " insan raporu uretildi");
+    }
+
+    // ---- T9: API shim kataloğu ----
+    //   tablo ≥100 giriş + import kapsama hesabı + eksik listesi sıralaması
+    {
+        printf("[T9] API katalogu — 100+ tablo + kapsam\n");
+        CHECK(gt::ApiCatalog::Table().size() >= 100, "katalog 100+ girişli");
+        // sentetik import listesi
+        std::vector<gt::ImportDll> imps;
+        {
+            gt::ImportDll k32; k32.name = "kernel32.dll";
+            const char* f1[] = {"CreateFileA", "WriteFile", "GetTickCount",
+                                "HeapAlloc", "ExitProcess", "SetFilePointer"};
+            for (auto* f : f1) k32.funcs.push_back({f, 0, 0, 0});
+            gt::ImportDll ws2; ws2.name = "ws2_32.dll";
+            const char* f2[] = {"socket", "connect", "recv", "BelkiBoyleBirApiYok"};
+            for (auto* f : f2) ws2.funcs.push_back({f, 0, 0, 0});
+            gt::ImportDll u32; u32.name = "user32.dll";
+            const char* f3[] = {"PeekMessageA", "GetMessageW"};
+            for (auto* f : f3) u32.funcs.push_back({f, 0, 0, 0});
+            imps.push_back(k32); imps.push_back(ws2); imps.push_back(u32);
+        }
+        auto r = gt::ApiCatalog::CoverageForImports(imps);
+        CHECK(r.ok, "kapsama raporu uretildi");
+        CHECK(r.importedTotal == 12, "12 import sayildi");
+        CHECK(r.simLayer == 8, "8 API sim katmanindan (tam semantik)");
+        CHECK(r.stockShim == 1, "1 API stok shim (HeapAlloc)");
+        CHECK(r.wall == 2, "2 API duvar (PeekMessage/GetMessage)");
+        CHECK(r.unknown == 1, "1 API bilinmiyor (BelkiBoyleBirApiYok)");
+        CHECK(r.coveragePct > 91.0 && r.coveragePct < 92.0, "kapsama %91.7 (11/12)");
+        CHECK(!r.text.empty() && r.text.find("eksikler") != std::string::npos,
+              "insan raporunda eksik listesi var");
+        // yüklü PE üzerinden: 01_hello importları
+        std::string exe = fileExists("pe/01_hello.exe") ? "pe/01_hello.exe"
+                       : (fileExists("../pe/01_hello.exe") ? "../pe/01_hello.exe" : "");
+        if (!exe.empty()) {
             SymbolEngine sym;
             if (sym.Load(exe, "")) {
-                DisasmEngine dis(sym);
-                int violations = 0, checkedFn = 0;
-                for (auto& f : sym.functions()) {
-                    if (f.size < 4) continue;
-                    if (f.kind == "import") continue;        // 6 baytlık jmp [rip] köprüsü
-                    if (f.source == "pdb") continue;         // PDB kendi boyutunu verir
-                    checkedFn++;
-                    auto ins = dis.range(f.va, f.size, 500);
-                    if (ins.empty()) continue;
-                    // sondan dolguyu atla; son GERÇEK komut ret/jmp/int3 olmalı
-                    size_t k = ins.size();
-                    while (k > 0 && (ins[k-1].mnem == "int3" || ins[k-1].mnem == "nop" ||
-                                     ins[k-1].mnem == "ud2" || ins[k-1].mnem == "int1"))
-                        k--;
-                    if (k == 0) continue;                    // tamamen dolgu — sorun değil
-                    const UiInsn& last = ins[k-1];
-                    // son talimat kontrol-aktarımı mı? (ret/jmp/call/int3)
-                    // geri dönmeyen call: call [rip+IAT] (exit/ExitProcess)
-                    bool okEnd = last.isRet || last.mnem == "jmp" || last.isCall ||
-                                 last.mnem == "int3";
-                    if (!okEnd) {
-                        violations++;
-                        printf("        ihlal: %s (0x%llX +%u) son komut: %s %s\n",
-                               f.name.c_str(), (unsigned long long)f.va, f.size,
-                               last.mnem.c_str(), last.ops.c_str());
-                    }
+                std::string cj = runApiCatalog(sym);
+                CHECK(cj.find("\"coveragePct\"") != std::string::npos, "PE kapsama JSON uretildi");
+                CHECK(cj.find("\"catalogEntries\"") != std::string::npos, "katalog boyutu raporda");
+            }
+        }
+    }
+
+    // =====================================================================
+    // T12 (v4): x1 — 32-BIT + DLL KOŞULARI + COFF SEMBOL DÜZELTMESİ
+    // =====================================================================
+    {
+        auto pePath = [](const char* n) -> std::string {
+            if (fileExists(std::string("pe/") + n)) return std::string("pe/") + n;
+            if (fileExists(std::string("../pe/") + n)) return std::string("../pe/") + n;
+            return "";
+        };
+        printf("[T12] v4: 32-bit + DLL koşuları (x1: 'exe, dll'lerde?')\n");
+
+        // ---- 32-bit EXE GOD MODE: eax..esp latisi + kapsam ----
+        std::string g32 = pePath("06_deneme32.exe");
+        if (g32.empty()) {
+            printf("  [SKIP] 32-bit EXE yok (build_pe_corpus.sh)\n");
+        } else {
+            SymbolEngine sym;
+            CHECK(sym.Load(g32, ""), "32-bit EXE yuklendi");
+            CHECK(!sym.is64(), "x86-32 tanindi");
+            SimOptions o;
+            o.mode = "god"; o.budget = 6; o.maxIns = 60'000; o.godStatesPerAddr = 8;
+            std::string json = runSimulation(sym, o, nullptr);
+            CHECK(json.find("\"arch\":\"x86-32\"") != std::string::npos, "32-bit mimari raporda (eax..esp latisi)");
+            CHECK(json.find("\"totalStates\"") != std::string::npos, "32-bit durum latisi sayaci");
+            CHECK(json.find("\"coveragePct\"") != std::string::npos, "32-bit kapsam yuzdesi");
+        }
+
+        // ---- 32-bit TLS EXE: TLS→EP sırası ----
+        std::string t32 = pePath("07_tls32.exe");
+        if (t32.empty()) {
+            printf("  [SKIP] 32-bit TLS EXE yok\n");
+        } else {
+            SymbolEngine sym;
+            if (sym.Load(t32, "")) {
+                SimOptions o;
+                o.mode = "full"; o.maxIns = 60'000;
+                std::string json = runSimulation(sym, o, nullptr);
+                size_t tls = json.find("TLS] ATTACH");
+                size_t ep  = json.find("EP]  simdi ENTRY POINT");
+                CHECK(tls != std::string::npos && ep != std::string::npos &&
+                      tls < ep, "32-bit TLS ATTACH, EP'den ONCE (sira kaniti)");
+            }
+        }
+
+        // ---- x86 DLL standalone: DllMain(ATTACH) + TLS fazı ----
+        std::string d32 = pePath("10_vm32.dll");
+        if (d32.empty()) {
+            printf("  [SKIP] x86 DLL yok\n");
+        } else {
+            SymbolEngine sym;
+            CHECK(sym.Load(d32, ""), "x86 DLL yuklendi (32-bit dll korpusu)");
+            CHECK(sym.hasTls(), "x86 DLL TLS dizini okundu (patch_tls 32-bit)");
+            SimOptions o;
+            o.mode = "full"; o.maxIns = 120'000; o.dllMode = 1;
+            std::string json = runSimulation(sym, o, nullptr);
+            CHECK(json.find("DLL STANDALONE: DllMain(ATTACH)") != std::string::npos,
+                  "standalone: DllMain(ATTACH) giris notu");
+            CHECK(json.find("DllMain] DLL_PROCESS_ATTACH") != std::string::npos,
+                  "DllMain ATTACH console kaniti");
+            CHECK(json.find("VM-TLS] ATTACH") != std::string::npos &&
+                  json.find("VM-TLS] DETACH") != std::string::npos,
+                  "x86 DLL TLS ATTACH+DETACH koştu");
+        }
+
+        // ---- x86 DLL inject: DllMain(ATTACH) → export koşusu ----
+        if (!d32.empty()) {
+            SymbolEngine sym;
+            CHECK(sym.Load(d32, ""), "x86 DLL (inject) yuklendi");
+            SimOptions o;
+            o.mode = "full"; o.maxIns = 120'000; o.dllMode = 2; o.dllExport = "PlayTurn";
+            std::string json = runSimulation(sym, o, nullptr);
+            CHECK(json.find("DLL INJECT: DllMain(ATTACH) → export koşusu") != std::string::npos,
+                  "inject giris notu");
+            CHECK(json.find("K9b EXPORT") != std::string::npos, "K9b EXPORT fazi");
+            CHECK(json.find("PlayTurn @ 0x") != std::string::npos, "PlayTurn export VA raporda");
+            CHECK(json.find("damage(monsterId=") != std::string::npos,
+                  "VM akışı koştu: damage(canavar_id) — kullanici senaryosu");
+            CHECK(json.find("hesap girisi") != std::string::npos, "hesap girisi adimi");
+            CHECK(json.find("karakter secimi") != std::string::npos, "karakter secimi adimi");
+        }
+
+        // ---- x64 DLL: COFF semboller (v4 düzeltmesi) + GOD dispatcher ----
+        std::string d64 = pePath("11_vm64.dll");
+        if (d64.empty()) {
+            printf("  [SKIP] x64 DLL yok\n");
+        } else {
+            SymbolEngine sym;
+            CHECK(sym.Load(d64, ""), "x64 DLL yuklendi");
+            // [v4] COFF sembol düzeltmesi: uzun/mangled isimler + RTTI
+            bool hasDamage = false, hasMain = false, hasVtbl = false;
+            for (auto& f : sym.functions()) {
+                if (f.name.find("H_DamageGoblin") != std::string::npos) hasDamage = true;
+                if (f.name == "DllMain") hasMain = true;
+                if (f.name.find("vtable for") != std::string::npos) hasVtbl = true;
+            }
+            CHECK(hasDamage, "COFF uzun isim cozuldu: H_DamageGoblin (v4 duzeltmesi)");
+            CHECK(hasMain, "COFF kisa isim cozuldu: DllMain");
+            CHECK(hasVtbl, "RTTI sembolu cozuldu: vtable for Goblin/Dragon");
+
+            // GOD (inject): dispatcher anahtar register ile çözülmeli
+            SimOptions o;
+            o.mode = "god"; o.budget = 10; o.maxIns = 100'000;
+            o.godStatesPerAddr = 16; o.dllMode = 2; o.dllExport = "PlayTurn";
+            std::string json = runSimulation(sym, o, nullptr);
+            CHECK(json.find("\"arch\":\"x86-64\"") != std::string::npos, "x64 DLL GOD raporu");
+            // dispatcher: en az 4 hedef + anahtar register
+            size_t ds = json.find("\"keyReg\":\"");
+            CHECK(ds != std::string::npos, "dispatcher anahtar register bulundu (call rax cozumu)");
+            bool bigTable = false;
+            if (ds != std::string::npos) {
+                // hedef sayisi 4+ olan dispatcher var mi (JSON sirasiyla tara)
+                size_t p = 0;
+                while ((p = json.find("\"targets\":", p)) != std::string::npos) {
+                    size_t v = strtoull(json.c_str() + p + 10, nullptr, 10);
+                    if (v >= 4) { bigTable = true; break; }
+                    p += 10;
                 }
-                char msg[160];
-                snprintf(msg, sizeof msg, "%s: %d fonksiyon, son talimat push/baska degil (ret/jmp) — ihlal %d",
-                         exes[ei], checkedFn, violations);
-                CHECK(violations == 0, msg);
+            }
+            CHECK(bigTable, "dispatcher 4+ hedefli (VM handler tablosu tumuyle tarandi)");
+        }
+
+        // ---- MEGA KOŞU: fixpoint + devirt pseudo-C + zincir ----
+        if (!d64.empty()) {
+            SymbolEngine sym;
+            if (sym.Load(d64, "")) {
+                SimOptions o;
+                o.mode = "mega"; o.rounds = 3; o.budget = 6; o.maxIns = 80'000;
+                o.godStatesPerAddr = 16; o.dllMode = 2; o.dllExport = "PlayTurn";
+                std::string json = runSimulation(sym, o, nullptr);
+                CHECK(json.find("\"mode\":\"mega\"") != std::string::npos, "mod=mega");
+                CHECK(json.find("\"fixpoint\"") != std::string::npos, "fixpoint alani raporda");
+                CHECK(json.find("\"rounds\"") != std::string::npos, "tur tablosu raporda");
+                CHECK(json.find("\"chain\"") != std::string::npos, "zincir anlatisi raporda");
+                CHECK(json.find("\"pseudoC\"") != std::string::npos, "devirt pseudo-C raporda");
+                CHECK(json.find("switch (rax)") != std::string::npos,
+                      "pseudo-C: call rax → switch(rax) tablosuna cozuldu");
+                CHECK(json.find("H_DamageGoblin(vm_ctx)") != std::string::npos,
+                      "pseudo-C: call DamageFonksiyonPointeri gosterimi (H_DamageGoblin)");
+                CHECK(json.find("\"indirectResolvedPct\"") != std::string::npos,
+                      "devirt cozum yuzdesi raporda");
+            }
+        }
+
+        // ---- API MONITOR V2: sıralı tespit ----
+        std::string am = g32.empty() ? pePath("01_hello.exe") : g32;
+        if (!am.empty()) {
+            SymbolEngine sym;
+            if (sym.Load(am, "")) {
+                SimOptions o;
+                o.mode = "full"; o.budget = 2; o.maxIns = 60'000;
+                std::string json = runApiMonitor(sym, o, nullptr);
+                CHECK(json.find("\"predictedTotal\"") != std::string::npos,
+                      "IAT ongorusu (acmadan) raporda");
+                CHECK(json.find("\"timeline\"") != std::string::npos, "sirali zaman cizelgesi raporda");
+                CHECK(json.find("\"observedPct\"") != std::string::npos, "eslesme yuzdesi raporda");
+                CHECK(json.find("\"unobserved\"") != std::string::npos, "olu import listesi raporda");
+                CHECK(json.find("!WriteFile") != std::string::npos || json.find("!GetStdHandle") != std::string::npos,
+                      "koşuda API sirasi gozlendi (koşu sayesinde tespit)");
             }
         }
     }

@@ -52,6 +52,15 @@ public:
     void SetBranchDecider(std::function<bool(u64 site, bool natural)> f) {
         branchDecider_ = std::move(f);
     }
+    // GOD MODE: durum latisi + dolaysız dal + API kancaları — Run()'dan ÖNCE
+    // verilir; tracer kurulurken bağlanır (dosyaya yazmadan bellek içi toplama)
+    void SetGodHooks(std::function<void(const GodSnap&)> sink,
+                     std::function<void(const GodIndirect&)> ind,
+                     std::function<void(const GodApiEvent&)> api) {
+        godSink_ = std::move(sink);
+        godIndirect_ = std::move(ind);
+        godApi_ = std::move(api);
+    }
 
 private:
     // fazlar
@@ -59,6 +68,7 @@ private:
     bool PhaseLoader();               // K4-K6
     bool PhaseTls(u32 reason);        // K7 (1) / K10 (0)
     bool PhaseRun();                  // K8-K9: zamanlayıcı döngüsü
+    void RunExportPhase();            // v4 K9b: DLL inject — DllMain sonrası export koşusu
     void PhaseExit(const std::string& reason);   // K10
     void ExitChain();                 // TLS DETACH + kapanış
 
@@ -101,8 +111,13 @@ private:
     u64 exitCode_ = 0;
     u32 nextTid_ = 0;
     u32 lastErr_ = 0;                            // GetLastError simülasyonu
+    u64 crtIob_ = 0;                             // v4: sahte msvcrt stdio dizisi
     std::string lastStopReason_;
     std::function<bool(u64 site, bool natural)> branchDecider_;   // explore
+    // god mode kancaları (tracer kurulurken bağlanır)
+    std::function<void(const GodSnap&)> godSink_;
+    std::function<void(const GodIndirect&)> godIndirect_;
+    std::function<void(const GodApiEvent&)> godApi_;
 };
 
 } // namespace gt

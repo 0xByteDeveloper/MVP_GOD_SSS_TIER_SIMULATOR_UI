@@ -34,6 +34,10 @@ public:
     u64  Htons(u16 v) const;
     size_t Sockets() const { return sockets_; }
 
+    // GOD MODE (v3): sanal recv yanıt sınıfı zorlaması (SimConfig.recvClass)
+    //   -1 doğal | 0 EMPTY | 1 ERROR | 2 SHORT | 3 FULL — process.cpp kurar
+    int godRecvClass = -1;
+
 private:
     UltraPolicy& pol_;
     HandleTable& ht_;

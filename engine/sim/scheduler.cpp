@@ -52,9 +52,12 @@ ThreadCtx* Scheduler::NewThread(u64 start, u64 param, size_t stackSize,
     // 3) magic sayfa (thread ret'i buraya düşerse o thread ölür)
     t->magicPage = nextMagic_;
     nextMagic_ += 0x1000;
-    if (t->magicPage >= Emulator::THREAD_MAGIC_BASE + Emulator::THREAD_MAGIC_SIZE) {
+    // v4 (x1): mimariye uygun tavan — x86-32 alanı 4 GB altında
+    u64 magicLo = (emu_.GetArch() == Arch::X86_32) ? 0x7A000000ull
+                                                    : Emulator::THREAD_MAGIC_BASE;
+    if (t->magicPage >= magicLo + Emulator::THREAD_MAGIC_SIZE) {
         delete t;
-        return nullptr;                     // 256 thread alanı doldu
+        return nullptr;                     // magic alanı doldu
     }
     emu_.MapRegion(t->magicPage, 0x1000);
 

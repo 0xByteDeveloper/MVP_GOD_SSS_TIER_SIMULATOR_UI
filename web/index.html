@@ -2,7 +2,7 @@
 <html lang="tr">
 <head>
 <meta charset="utf-8">
-<title>MVP_GOD_SSS_TIER_SIMULATOR_UI — GOD SSS TIER Benzetim Arayüzü v2</title>
+<title>MVP_GOD_SSS_TIER_SIMULATOR_UI — GOD SSS TIER Benzetim Arayüzü</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -11,7 +11,7 @@
 <header id="topbar">
   <div class="brand">
     <span class="logo">GOD<span class="tier">SSS</span>TIER</span>
-    <span class="sub">SIMULATOR_UI v2 — exe'yi AÇMADAN %100 benzetim · K0–K10 · ULTRA mod</span>
+    <span class="sub">SIMULATOR_UI — exe'yi AÇMADAN %100 benzetim · K0–K10 · ULTRA mod</span>
   </div>
   <div class="openbar">
     <input id="exePath" type="text" placeholder="exe yolu (ör: pe/01_hello.exe)" spellcheck="false">
@@ -23,16 +23,12 @@
 
 <div id="layout">
 
-  <!-- ================= SOL: FONKSİYON LİSTESİ + IMPORTS ================= -->
+  <!-- ================= SOL: FONKSİYON LİSTESİ ================= -->
   <aside id="funcpanel">
     <div class="panel-title">Fonksiyonlar <span id="funcCount" class="count"></span></div>
-    <input id="funcSearch" type="text" placeholder="ara: isim / sub_ / 00401... (canlı)" spellcheck="false">
+    <input id="funcSearch" type="text" placeholder="ara: isim / sub_ / 00401..." spellcheck="false">
     <div id="funcSourceFilter" class="srcfilter"></div>
     <div id="funcList" class="funclist"></div>
-
-    <div class="panel-title imports-title" id="importsToggle">Imports (IAT) <span id="impCount" class="count"></span> <span id="impArrow">▾</span></div>
-    <div id="importsList" class="funclist imports"></div>
-
     <div class="listnav">
       <button id="funcPrev">◀</button>
       <span id="funcPage">0/0</span>
@@ -49,21 +45,15 @@
       <button data-tab="sections">Sections</button>
       <button data-tab="modules">Modüller</button>
       <button data-tab="trace">İz (Trace)</button>
-      <button data-tab="results">Sonuçlar</button>
       <button data-tab="info">Bilgi</button>
     </nav>
     <div class="tabbar-tools">
-      <button id="btnGoto">Git (Ctrl+G)</button>
+      <input id="gotoAddr" type="text" placeholder="Ctrl+G: adres (0x401000) veya isim" spellcheck="false">
+      <button id="btnGoto">Git</button>
       <label class="tool"><input type="checkbox" id="simTraceChk"> iz yaz (JSONL)</label>
-      <span class="hint">adres / RVA / sembol adı — i4MGUI tarzı</span>
     </div>
 
     <section id="tab-disasm" class="tabpage active">
-      <div id="dsToolbar" class="ds-toolbar">
-        <label class="tool"><input type="checkbox" id="dsFull"> <b>Tam Modül</b> (i4MGUI tarzı)</label>
-        <select id="dsSec" title="bölüm seç (tam modül)"><option value="">.text</option></select>
-        <span id="dsPos" class="pos"></span>
-      </div>
       <div id="disasmHead" class="disasm-head"></div>
       <div id="disasm" class="codepane"></div>
     </section>
@@ -94,16 +84,6 @@
       <pre id="trace" class="codepane jsonl"></pre>
     </section>
 
-    <section id="tab-results" class="tabpage">
-      <div class="toolbar">
-        <button id="btnLoadResults">Kayıtları yenile</button>
-        <button id="btnSaveResult" class="primary" disabled>💾 Sonucu Kaydet</button>
-        <span class="hint">simülasyon sonuçları sonuclar/ altında JSON + iz olarak kalır</span>
-      </div>
-      <div id="resultsList" class="tablepane"></div>
-      <pre id="resultView" class="codepane jsonl"></pre>
-    </section>
-
     <section id="tab-info" class="tabpage">
       <div id="info" class="infopane"></div>
     </section>
@@ -115,6 +95,8 @@
       <button data-side="start" class="active" title="Başlangıç noktası">⏻</button>
       <button data-side="tree" title="Simülasyon ağacı">🌲</button>
       <button data-side="modes" title="Simülasyon modları">⚙</button>
+      <button data-side="god" title="GOD MODE durum latisi + katalog">⚛</button>
+      <button data-side="apimon" title="API MONITOR V2 — sıralı API tespiti">📡</button>
     </nav>
 
     <div id="side-start" class="sidepage active">
@@ -131,7 +113,19 @@
       <div id="simTree" class="side-block tree"></div>
       <div class="panel-title">Durum</div>
       <div id="simStatus" class="side-block small"></div>
-      <div class="saverow"><button id="btnSimSave" class="primary" disabled>💾 Sonucu Kaydet (sonuclar/)</button></div>
+    </div>
+
+    <div id="side-god" class="sidepage">
+      <div class="panel-title">GOD/MEGA — Durum Latisi <span id="godBadge" class="count"></span></div>
+      <div id="godStatesBox" class="side-block small">GOD MODE koşusu bekleniyor…</div>
+      <div class="panel-title">API Kapsama (katalog)</div>
+      <div id="apiCatBox" class="side-block small">—</div>
+    </div>
+
+    <div id="side-apimon" class="sidepage">
+      <div class="panel-title">API MONITOR V2 — Sıralı Tespit</div>
+      <div id="apiMonBox" class="side-block small">açmadan hangi API'ler kullanılacak — IAT öngörüsü + koşu sıralı gözlemi</div>
+      <button id="btnApiMon" class="primary" style="margin:6px">📡 TESPİT ET (koşu)</button>
     </div>
 
     <div id="side-modes" class="sidepage">
@@ -165,6 +159,40 @@
         <label><input type="radio" name="simmode" value="explore">
           <b>Tüm Olasılıklar (Explore)</b><br><span class="desc">dal zorlama + girdi alfabesi (WASD) — yol bütçesi</span></label>
       </div>
+      <div class="modebox god">
+        <label><input type="radio" name="simmode" value="god">
+          <b>GOD MOD — SSS TIER — MVP KOŞU</b><br><span class="desc">%100 simülasyona doğru: durum latisi (her adreste tüm register/flag/yığın), dolaysız dal kaydı (devirt key→handler), girdi sınıfları (WASD + recv EMPTY/ERROR/SHORT/FULL), yakınsama eğrisi, Trace-Analyst. BASE modlara dokunmaz — hata olursa eskiye güvenle dön</span></label>
+        <div class="ultraopts">
+          <label><input type="checkbox" id="godRecvChk" checked> recv yanıt sınıfları (EMPTY/ERROR/SHORT/FULL)</label>
+          <div class="budgetrow" style="margin-top:4px">
+            <span>adres/durum:</span><input id="godStates" type="text" value="24" spellcheck="false" style="width:52px">
+          </div>
+          <button id="btnGodStates" class="primary">⚛ DURUM LATİSİ (god_states)</button>
+          <button id="btnApiCatalog" class="primary">📇 API KATALOĞU (kapsama)</button>
+        </div>
+      </div>
+      <div class="modebox god">
+        <label><input type="radio" name="simmode" value="mega">
+          <b>MEGA KOŞU — xHARDCOREMEGA</b><br><span class="desc">fixpoint bilgi-geribeslemeli devirt: tur tur koş-yöntem-uygula-öğren; olasılık zinciri girdi sınıfları (W/A/S/D/T + NULL + recv + tick parite); dispatcher'a ULAŞAN yollar öncelikli; sabit nokta = öğrenme doydu. Zincir anlatısı: EP → hesap girişi → karakter seçimi → damage(canavar_id). Devirt pseudo-C: call rax → H_DamageGoblin(vm_ctx)</span></label>
+        <div class="ultraopts">
+          <div class="budgetrow" style="margin-top:4px">
+            <span>tur:</span><input id="megaRounds" type="text" value="5" spellcheck="false" style="width:36px">
+            <span>yol/tur:</span><input id="megaBudget" type="text" value="8" spellcheck="false" style="width:36px">
+          </div>
+        </div>
+      </div>
+      <div class="panel-title" style="margin-top:8px">DLL Koşu Düzeni (PE bir DLL ise)</div>
+      <div class="budgetrow" style="margin:4px 0">
+        <span>düzen:</span>
+        <select id="dllMode" style="flex:1">
+          <option value="0">oto (EXE: normal; DLL: standalone)</option>
+          <option value="1">standalone — yalnız DllMain(ATTACH) (inject'siz)</option>
+          <option value="2">inject — DllMain(ATTACH) + export koşusu</option>
+        </select>
+      </div>
+      <div class="budgetrow" style="margin:4px 0">
+        <span>export:</span><input id="dllExport" type="text" value="" placeholder="(boş = ilk export)" spellcheck="false" style="flex:1">
+      </div>
       <button id="btnRun" class="primary big">▶ SEÇİLİ MODU ÇALIŞTIR</button>
       <div class="budgetrow">
         <span>bütçe:</span><input id="simMaxIns" type="text" value="400000" spellcheck="false">
@@ -183,19 +211,6 @@
   </div>
   <div id="console" class="console"></div>
 </footer>
-
-<!-- ================= CTRL+G: GİT DİYALOGU ================= -->
-<div id="gotoModal" class="modal">
-  <div class="modal-box">
-    <div class="modal-title">Git — adres / RVA / sembol</div>
-    <input id="gotoInput" type="text" placeholder="ör: 0x140001000 · 12D8 (RVA) · entry · Sleep" spellcheck="false">
-    <div id="gotoPreview" class="modal-preview"><span class="gp dim">yazdıkça çözümlenir — Enter ile git</span></div>
-    <div class="modal-btns">
-      <button id="gotoGo" class="primary">Git</button>
-      <button id="gotoCancel">İptal (Esc)</button>
-    </div>
-  </div>
-</div>
 
 <div id="busy"></div>
 <script src="app.js"></script>

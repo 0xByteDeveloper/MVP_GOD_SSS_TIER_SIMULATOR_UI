@@ -1,0 +1,68 @@
+== v4 KANIT ÖZETİ — x64+x86 / EXE+DLL / GOD+MEGA+API MONITOR ==
+
+[A/B/C] GOD MODE — mimari × tür matrisi (kullanıcı x1 cevabı):
+
+PE                    mimari      yol  kapsam%  dal-çift%   latis  çoklu  nokta  kenar
+01_hello              x64 EXE       5     13.0        0.0      26      0      0      0
+
+02_tls                x64 EXE      12     24.0      100.0     114     30      1      1
+
+03_packer             x64 EXE      12     38.4      100.0     233     11      1      1
+
+04_deneme             x64 EXE      10     66.4      100.0     104     13      0      0
+
+05_threads            x64 EXE      12     39.5      100.0     159     12      1      1
+
+game_client           x64 EXE      12     79.3       57.9    4259    417      1      4
+   dispatcher 0x140001240: hedef 4, anahtar rax
+      rax=0x140001248 -> 0x140001248
+      rax=0x140001308 -> 0x140001308
+      rax=0x140001390 -> 0x140001390
+      rax=0x1400014C0 -> 0x1400014C0
+
+06_deneme32           x86 EXE      10     87.8      100.0     103      3      0      0
+
+07_tls32              x86 EXE      12     25.9      100.0     130     36      1      1
+
+08_game32             x86 EXE      12     71.6       55.0    3880    421      1      4
+   dispatcher 0x4011fa: hedef 4, anahtar eax
+      eax=0x0 -> 0x401370
+      eax=0x2 -> 0x4014E0
+      eax=0x3 -> 0x401208
+      eax=0x4 -> 0x4012E0
+
+vm32 standalone       x86 DLL      10     16.3       75.0     155     52      0      0
+
+vm32 inject           x86 DLL      12     69.6       58.3    2235    238      3      9
+   dispatcher 0x6f801031: hedef 7, anahtar eax
+      eax=0x6F801000 -> 0x6F801000
+      eax=0x6F801129 -> 0x6F801129
+      eax=0x6F801171 -> 0x6F801171
+      eax=0x6F8011B9 -> 0x6F8011B9
+      eax=0x6F80121E -> 0x6F80121E
+
+vm64 standalone       x64 DLL      10     15.7       75.0     143     49      0      0
+
+vm64 inject           x64 DLL      12     74.5       58.3    2144    211      3     10
+   dispatcher 0x3a50f1039: hedef 8, anahtar rax
+      rax=0x3A50F1000 -> 0x3A50F1000
+      rax=0x3A50F1150 -> 0x3A50F1150
+      rax=0x3A50F119A -> 0x3A50F119A
+      rax=0x3A50F11E4 -> 0x3A50F11E4
+      rax=0x3A50F1233 -> 0x3A50F1233
+
+[D] MEGA KOŞU — fixpoint devirt (xHARDCOREMEGA):
+
+hedef              fixpoint  tur  yol  kapsam%  nokta  ÇÖZÜLEN  çözüm%
+vm64.dll inject        True    3   24     76.0      3        3   100.0
+vm32.dll inject        True    3   24     72.7      3        3   100.0
+game_client            True    4   40     81.2      1        1   100.0
+game32                 True    4   40     73.6      1        1   100.0
+
+[E] API MONITOR V2 — sıralı tespit (xHARDCORE):
+
+hedef           mimari     öngörü   olay benzersiz  eşleşme%
+01_hello        x86-64          4      8         4     100.0
+06_deneme32     x86-32          8     16         6      75.0
+game_client     x86-64         14    981        14     100.0
+vm64 inject     x86-64          7    130         5      71.4

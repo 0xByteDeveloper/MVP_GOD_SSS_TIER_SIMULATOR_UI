@@ -13,37 +13,11 @@
 
 #include <algorithm>
 #include <cstring>
-#include <cstdlib>
 #include <unordered_map>
-
-#include <capstone/capstone.h>   // v2: talimat-yürüyüşü fonksiyon-sonu tespiti
 
 #include "pdbscope_util.h"
 
 namespace pdbscope {
-
-// ---------------------------------------------------------------------------
-// v2: GNU ld işaretçi sembol filtresi — MinGW exelerinde ld'nin ürettiği
-// bölüm-kenarı/örtüşme sembolleri fonksiyon DEĞİLDİR; filtrelenmezlerse hayalet
-// fonksiyon üretirler (fonksiyon listesi .text boyunca sahte sınırlar keser).
-//   __end__, *start__, *end__, __image_base__, l__*, e__*, __rtti_*,
-//   *psrelocs* (RUNTIME_PSEUDO_RELOC listeleri)
-// ---------------------------------------------------------------------------
-static bool isGnuLdMarker(const std::string &nm) {
-    if (nm.empty()) return true;
-    if (nm == "__end__" || nm == "__image_base__" ||
-        nm == "__RUNTIME_PSEUDO_RELOC_LIST__" ||
-        nm == "__RUNTIME_PSEUDO_RELOC_LIST_END__" ||
-        nm == "__NULL_IMPORT_DESCRIPTOR") return true;
-    size_t n = nm.size();
-    if (n >= 7 && nm.compare(n - 7, 7, "start__") == 0) return true;  // __ctors_start__
-    if (n >= 6 && nm.compare(n - 6, 6, "end__") == 0) return true;    // __data_end__
-    if (nm.rfind("l__", 0) == 0) return true;                          // l__.text (bölüm başı)
-    if (nm.rfind("e__", 0) == 0) return true;                          // e__.text (bölüm sonu)
-    if (nm.rfind("__rtti_", 0) == 0) return true;
-    if (nm.find("_psrelocs") != std::string::npos) return true;
-    return false;
-}
 
 // ---------------------------------------------------------------------------
 // Yardımcılar
@@ -359,7 +333,6 @@ void PdblessAnalyzer::scanCoffSymbols(std::unordered_map<uint32_t, Cand> &cands)
         if (nm.size() > 1 && nm[0] == '.' && isdigit((unsigned char)nm[1])) continue;
         if (nm.rfind("__merge", 0) == 0 || nm == ".text" || nm == "code") continue;
         if (nm.find("$LN") == 0) continue; // MSVC satır etiketleri
-        if (isGnuLdMarker(nm)) continue;    // v2: GNU ld işaretçileri hayalet fonksiyon üretmesin
         Cand &c = cands[rva];
         c.peMeta = 1.0f; // derleyici üretimi sembol: kesin
         c.sources.insert("COFF");
@@ -903,90 +876,9 @@ void PdblessAnalyzer::dropInside() {
 }
 
 // ---------------------------------------------------------------------------
-// Boyut tahmini — v2: TALİMAT YÜRÜYÜŞÜ (instruction walk, Capstone)
-//
-// v1'in bayt taraması (dizide 0xC3 ara) 32-bit varsayımıyla yazılmıştı:
-// x64'te imm32/disp32 içinde geçen 0xC3 baytı bir "ret" sanılır, yürüyüş
-// talimat hizasından çıkar ve fonksiyon ortasında (ör. bir push'un ortasında)
-// kesilir — "fonksiyonlar push ile bitiyordu" hatası tam olarak buydu.
-//
-// v2 kuralı: fonksiyon SONU ancak şu kanıtlarla kabul edilir:
-//   1) ret / ret imm16 / retf  (+ ardından int3/nop DOLGU koşusu veya
-//      yürüyüş sınırı) → son = ret'in bitişi (dolgu fonksiyona DAHİL DEĞİL)
-//   2) temel jmp (kuyruk çağrısı: hedef fonksiyon dışında) + aynı dolgu kanıtı
-//   3) ret yoksa (call ExitProcess tarzı): kanıtlı sonraki aday sınırı —
-//      sondaki CC/90 dolgusu kırpılarak
-// Kanıt kaynakları: dolgu koşusu (en az 1 int3), yürüyüş sınırı, güçlü
-// prolog (endbr64 / push rbp+mov rbp,rsp / sub rsp,imm / ≥2 push / hotpatch).
-// .pdata (x64 unwind) varsa önceki gibi KESİN kaynaktır.
+// Boyut tahmini
 // ---------------------------------------------------------------------------
 void PdblessAnalyzer::estimateSizes() {
-    if (funcs_.empty()) return;
-
-    csh cs = 0;
-    const cs_mode md = is64_ ? CS_MODE_64 : CS_MODE_32;
-    bool csOk = cs_open(CS_ARCH_X86, md, &cs) == CS_ERR_OK;
-    if (csOk) cs_option(cs, CS_OPT_DETAIL, CS_OPT_OFF);   // yalnız mnem/boyut gerek
-    cs_insn *one = csOk ? cs_malloc(cs) : nullptr;
-
-    auto isPad = [](uint8_t b) { return b == 0xCC || b == 0x90; };  // int3/nop
-
-    // tek adım çözümle: rva'daki komutun boyutu (başarısızsa 0)
-    auto decode = [&](uint32_t rva) -> uint32_t {
-        uint32_t o;
-        if (!rvaToOff(rva, o) || o + 16 > raw_->size()) return 0;
-        const uint8_t *p = raw_->data() + o;
-        size_t len = 16;
-        uint64_t addr = rva;
-        if (!cs_disasm_iter(cs, &p, &len, &addr, one)) return 0;
-        return one->size;
-    };
-    auto mnemIs = [&](const char *m) { return strcmp(one->mnemonic, m) == 0; };
-    auto isRetM = [&]() {
-        return mnemIs("ret") || mnemIs("retf") || mnemIs("iretd") || mnemIs("iretq") ||
-               mnemIs("iret") || mnemIs("iretw");
-    };
-
-    // dolgu koşusu kanıtı: [ar, limit) içinde en az 1 int3 içeren CC/90 koşusu
-    auto paddingEvidence = [&](uint32_t ar, uint32_t limit) -> bool {
-        int cc = 0;
-        while (ar < limit && isPad(rva8(ar))) {
-            if (rva8(ar) == 0xCC) cc++;
-            ar++;
-        }
-        return cc >= 1;
-    };
-
-    // güçlü prolog kanıtı (aday başlangıç sınırı için): endbr64, rbp çerçevesi,
-    // sub rsp,imm, ≥2 push dizisi, MSVC hotpatch mov edi,edi
-    auto strongPrologue = [&](uint32_t rva) -> bool {
-        uint32_t o;
-        if (!rvaToOff(rva, o) || o + 8 > raw_->size()) return false;
-        const uint8_t *p = raw_->data() + o;
-        if (is64_) {
-            if (p[0] == 0xF3 && p[1] == 0x0F && p[2] == 0x1E && p[3] == 0xFA) return true;
-            if (p[0] == 0x55 && p[1] == 0x48 && p[2] == 0x89 && p[3] == 0xE5) return true;
-            if (p[0] == 0x48 && p[1] == 0x89 && p[2] == 0xE5) return true;
-            if (p[0] == 0x48 && (p[1] == 0x83 || p[1] == 0x81) && p[2] == 0xEC) return true;
-            if (p[0] == 0x48 && p[1] == 0x8B && p[2] == 0xEC) return true;
-            if (p[0] == 0x4C && p[1] == 0x8B && p[2] == 0xDC) return true;  // mov r11,rsp
-        } else {
-            if (p[0] == 0x8B && p[1] == 0xFF) return true;                  // hotpatch
-            if (p[0] == 0x55 && p[1] == 0x8B && p[2] == 0xEC) return true;
-            if (p[0] == 0x55 && p[1] == 0x89 && p[2] == 0xE5) return true;
-        }
-        // ≥2 push dizisi (REX'li dâhil)
-        int pushes = 0;
-        uint32_t q = rva;
-        for (int step = 0; step < 5; step++) {
-            uint32_t sz = decode(q);
-            if (!sz || !mnemIs("push")) break;
-            pushes++;
-            q += sz;
-        }
-        return pushes >= 2;
-    };
-
     for (size_t i = 0; i < funcs_.size(); i++) {
         PlFunction &f = funcs_[i];
         auto pe = pdataEnds_.find(f.rva);
@@ -996,17 +888,11 @@ void PdblessAnalyzer::estimateSizes() {
         }
         // tarama sınırı: fonksiyonun çalıştırılabilir bölümü + sonraki aday.
         // NOT: yalnız BAŞLANGIÇ KANITI olan adaylar (pdata/export/coff/rtti/
-        // reloc/import/bölge) sınır belirler; v2: güçlü prolog da kanıt sayılır,
-        // saf prolog gürültüsü kesmez.
+        // reloc/import/bölge) sınır belirler; saf prolog gürültüsü kesmez.
         uint32_t rangeEnd = f.rva + 1;
         for (const auto &r : execRanges_)
             if (f.rva >= r.first && f.rva < r.second) { rangeEnd = r.second; break; }
         uint32_t limit = std::min(rangeEnd, f.rva + 0x10000);
-        // v2: yürüyüş her durumda ilk SIRADAKİ adayda durur (zayıf dahil —
-        // komşu bölgeye taşan yanlış ret+pad eşleşmelerini engeller)
-        uint32_t walkEnd = limit;
-        if (i + 1 < funcs_.size() && funcs_[i + 1].rva > f.rva)
-            walkEnd = std::min(walkEnd, funcs_[i + 1].rva);
         for (size_t j = i + 1; j < funcs_.size(); j++) {
             if (funcs_[j].rva <= f.rva) continue;
             bool hasStartEvidence = pdataStarts_.count(funcs_[j].rva) ||
@@ -1018,8 +904,7 @@ void PdblessAnalyzer::estimateSizes() {
                                      funcs_[j].sources.count("TLS") ||
                                      funcs_[j].sources.count("EntryPoint") ||
                                      funcs_[j].sources.count("SafeSEH") ||
-                                     funcs_[j].sources.count("GFIDS") ||
-                                     (csOk && strongPrologue(funcs_[j].rva)); // v2
+                                     funcs_[j].sources.count("GFIDS");
             if (hasStartEvidence) {
                 limit = std::min(limit, funcs_[j].rva);
                 break;
@@ -1027,79 +912,35 @@ void PdblessAnalyzer::estimateSizes() {
         }
         if (limit <= f.rva + 1) { f.size = 0; continue; }
 
-        if (!csOk || !one) {
-            // Capstone yoksa v1 bayt taramasına düş (son çare)
-            uint32_t lastRet = 0;
-            bool done = false;
-            for (uint32_t a = f.rva; a < limit && !done; a++) {
-                uint8_t b = rva8(a);
-                if (b == 0xC3) {
-                    lastRet = a + 1;
-                    if (paddingEvidence(a + 1, limit)) { f.size = lastRet - f.rva; done = true; }
-                } else if (b == 0xC2 && a + 3 < limit) {
-                    lastRet = a + 3;
-                    if (paddingEvidence(a + 3, limit)) { f.size = lastRet - f.rva; done = true; }
+        uint32_t lastRet = 0;
+        bool done = false;
+        for (uint32_t a = f.rva; a < limit && !done; a++) {
+            uint8_t b = rva8(a);
+            if (b == 0xC3) {
+                lastRet = a + 1;
+                uint32_t ar = a + 1;
+                if (rva8(ar) == 0xCC) {
+                    while (rva8(ar) == 0xCC && ar < limit) ar++;
+                    f.size = ar - f.rva;
+                    done = true;
                 }
-            }
-            if (!done && lastRet) f.size = lastRet - f.rva;
-            if (f.size && (f.rva + f.size > rangeEnd || f.size > 0x100000)) f.size = 0;
-            continue;
-        }
-
-        // ---- v2: talimat yürüyüşü ----
-        uint32_t lastRetEnd = 0;    // görülen en son ret'in bitişi
-        uint32_t tailJmpEnd = 0;    // dışarı çeyrek jmp'in bitişi (kuyruk çağrı)
-        uint32_t a = f.rva;
-        bool decided = false;
-        int guard = 0;
-        while (a < walkEnd && guard++ < 200000) {
-            uint32_t sz = decode(a);
-            if (!sz) { a++; continue; }              // bozuk bayt: veri gürültüsü, atla
-            uint32_t end = a + sz;
-            if (isRetM()) {
-                // kanıt: ret sonrası dolgu koşusu veya yürüyüş sınırı
-                if (paddingEvidence(end, walkEnd) || end >= walkEnd) {
-                    f.size = end - f.rva;            // dolgu DAHİL DEĞİL: son = ret'te
-                    decided = true;
-                    break;
+            } else if (b == 0xC2 && a + 3 < limit) {
+                lastRet = a + 3;
+                uint32_t ar = a + 3;
+                if (rva8(ar) == 0xCC) {
+                    while (rva8(ar) == 0xCC && ar < limit) ar++;
+                    f.size = ar - f.rva;
+                    done = true;
                 }
-                lastRetEnd = end;
-            } else if (mnemIs("jmp")) {
-                // temel jmp: hedef yürüyüş penceresinin dışına çıkıyor mu?
-                // (op_str doğrudan hedef: "0x140001234" — çözümlenemezse
-                // [rip+...] dolaylı: kuyruk çağrı kabul et)
-                uint64_t tgt = 0;
-                bool tgtKnown = (sscanf(one->op_str, "%llx",
-                                        (unsigned long long *)&tgt) == 1);
-                bool outside = !tgtKnown || tgt < f.rva || tgt >= walkEnd;
-                if (outside) {
-                    if (paddingEvidence(end, walkEnd) || end >= walkEnd) {
-                        f.size = end - f.rva;
-                        decided = true;
-                        break;
-                    }
-                    tailJmpEnd = end;
-                }
-            }
-            a = end;
-        }
-        if (!decided) {
-            if (lastRetEnd) f.size = lastRetEnd - f.rva;
-            else if (tailJmpEnd) f.size = tailJmpEnd - f.rva;
-            else {
-                // ret yok (call ExitProcess tarzı): kanıtlı sonraki aday sınırı
-                // — sondaki CC/90 dolgusu kırpılarak
-                uint32_t e = limit;
-                while (e > f.rva + 1 && isPad(rva8(e - 1))) e--;
-                f.size = (e > f.rva + 1) ? (e - f.rva) : 0;
+            } else if (b == 0xCC && lastRet) {
+                f.size = lastRet - f.rva;
+                done = true;
             }
         }
+        if (!done && lastRet) f.size = lastRet - f.rva;
         // bölüm dışına taşan/geçersiz boyutları temizle
         if (f.size && (f.rva + f.size > rangeEnd || f.size > 0x100000)) f.size = 0;
     }
-
-    if (one) cs_free(one, 1);
-    if (csOk) cs_close(&cs);
 }
 
 } // namespace pdbscope

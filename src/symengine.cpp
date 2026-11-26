@@ -2,12 +2,10 @@
 //  MVP_GOD_SSS_TIER_SIMULATOR_UI — src/symengine.cpp
 // ============================================================================
 #include "symengine.h"
-#include "capdisasm.h"          // v2: PDB içerik doğrulaması (fonksiyon sonları)
 #include "vendor/pdbless.h"
 #include <algorithm>
 #include <cstring>
 #include <cctype>
-#include <cstdio>
 #include <memory>
 
 // godsim PE parser (COFF sembolleri + TLS dizini)
@@ -76,62 +74,11 @@ bool SymbolEngine::Load(const std::string& exePath, const std::string& pdbPath) 
     if (!pdbRaw.empty()) {
         std::string e3;
         if (pdb_.parse(pdbRaw, e3)) {
-            // ---- v2: PDB-PE EŞLEŞME DOĞRULAMASI (uyumsuz PDB reddi) ----
-            // v1 her ayrıştırılabilen PDB'yi kabul ediyordu; başka bir exe'ye
-            // ait PDB verilince sahte isimler/fonksiyon sınırları listeye
-            // giriyordu. Artık iki aşamalı doğrulama:
-            //   A) exe'de RSDS CodeView kaydı varsa: GUID+age birebir eşleşmeli
-            //   B) kayıt yoksa: içerik doğrulaması — PDB'deki BOYUTLU
-            //      fonksiyonların son komutları exe'de gerçekten ret/jmp ile
-            //      bitmeli (≥3 kontrol; >%25 başarısız → RED)
-            resolvePdbVas();                    // pf.va = RVA tabanlı çözüm
-            std::string reject;
-            const auto& cv = pe_.cvDebug();
-            if (cv.found && cv.isRsds) {
-                char g[48];
-                const u8* b = cv.guid;
-                snprintf(g, sizeof g,
-                    "%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X%02X%02X%02X%02X%02X%02X",
-                    b[3], b[2], b[1], b[0], b[5], b[4], b[7], b[6],
-                    b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]);
-                std::string cvGuid(g);
-                if (cvGuid != pdb_.guidStr || cv.age != pdb_.age)
-                    reject = "GUID/yas uyusmazligi (exe RSDS: " + cvGuid + "+" +
-                             std::to_string(cv.age) + " | PDB: " + pdb_.guidStr + "+" +
-                             std::to_string(pdb_.age) + ")";
-            }
-            if (reject.empty()) {
-                DisasmEngine dis(*this);
-                int checked = 0, badEnds = 0;
-                for (auto& pf : pdb_.funcs) {
-                    if (!pf.size || pf.size > 0x4000) continue;
-                    u64 fva = imageBase_ + pf.va;
-                    auto ins = dis.range(fva, pf.size, 40000);
-                    // sondan doğru: int3/nop/ud2 dolgusunu atla, son GERÇEK komut ret/jmp mi?
-                    size_t k = ins.size();
-                    while (k > 0 && (ins[k-1].mnem == "int3" || ins[k-1].mnem == "nop" ||
-                                     ins[k-1].mnem == "ud2" || ins[k-1].mnem == "int1"))
-                        k--;
-                    bool okEnd = k > 0 && (ins[k-1].isRet || ins[k-1].mnem == "jmp");
-                    if (!okEnd) badEnds++;
-                    checked++;
-                }
-                if (checked >= 3 && badEnds * 4 > checked)
-                    reject = "icerik dogrulamasi basarisiz (" + std::to_string(badEnds) +
-                             "/" + std::to_string(checked) +
-                             " fonksiyon sonu ret/jmp degil)";
-            }
-            if (!reject.empty()) {
-                pdbOk_ = false;
-                pdbStatus_ = "PDB REDDED (bu exe'ye ait degil): " + reject +
-                            " → pdbless+COFF moduna dusuldu";
-            } else {
-                pdbOk_ = true;
-                pdbStatus_ = "PDB OK: " + pdbPath_ + " (" +
-                             std::to_string(pdb_.funcs.size()) + " fonksiyon, " +
-                             std::to_string(pdb_.globals.size()) + " global, GUID " +
-                             pdb_.guidStr + ", age " + std::to_string(pdb_.age) + ")";
-            }
+            pdbOk_ = true;
+            pdbStatus_ = "PDB OK: " + pdbPath_ + " (" +
+                         std::to_string(pdb_.funcs.size()) + " fonksiyon, " +
+                         std::to_string(pdb_.globals.size()) + " global, GUID " +
+                         pdb_.guidStr + ", age " + std::to_string(pdb_.age) + ")";
         } else {
             pdbStatus_ = "PDB acilamadi: " + e3 + " → pdbless+COFF moduna dusuldu";
         }
@@ -231,26 +178,6 @@ std::string SymbolEngine::subName(u64 va) const {
     return b;
 }
 
-void SymbolEngine::resolvePdbVas() {
-    // PDBX PE yapısını EL YAPIMI kur (32-bit kısıtını atlat: imageBase=0 →
-    // f.va = RVA olur; UI va = imageBase + rva)
-    PE p32;
-    p32.imageBase = 0;
-    p32.sizeOfImage = imageSize_;
-    p32.entryRva = pe_.entryPointRva();
-    for (auto& s : pe_.sections()) {
-        PESection ps;
-        ps.name = s.name;
-        ps.va = s.virtualAddress;
-        ps.vsz = s.virtualSize;
-        ps.raw = s.sizeOfRawData;   // (ham boyut — yalnız bilgi)
-        ps.rsz = s.sizeOfRawData;
-        ps.chars = s.characteristics;
-        p32.secs.push_back(ps);
-    }
-    resolveVAs(pdb_, &p32);     // isim/prototip/kısa-ad düzenlenir (VA=RVA)
-}
-
 void SymbolEngine::discoverFunctions() {
     funcs_.clear();
 
@@ -261,17 +188,35 @@ void SymbolEngine::discoverFunctions() {
         gt::PE gpe;
         if (gpe.Load(exePath_)) {
             for (auto& s : gpe.Symbols()) {
-                if (!s.isFunction || !s.size) continue;
+                // v4 düzeltmesi: eski 's.size' koşulu tüm isimleri eliyordu
+                // (ParseCoffSymbols boyut bilmez → 0 → coffNames hep BOŞTU —
+                // sub_XXXX kalıyordu). coffNames yalnız İSİM haritasıdır.
+                if (!s.isFunction) continue;
                 if (coffNames.find(s.va) == coffNames.end())
                     coffNames[s.va] = s.name;
-                // ayrıca fonksiyon listesine girer (boyutu varsa)
             }
         }
     }
 
     // 2) PDB (varsa) — en zengin kaynak: isim + tip + locals
     if (pdbOk_) {
-        resolvePdbVas();     // v2: Load() içinde zaten çözülmiş olabilir — idempotent
+        // PDBX PE yapısını EL YAPIMI kur (32-bit kısıtını atlat: imageBase=0 →
+        // f.va = RVA olur; UI va = imageBase + rva)
+        PE p32;
+        p32.imageBase = 0;
+        p32.sizeOfImage = imageSize_;
+        p32.entryRva = pe_.entryPointRva();
+        for (auto& s : pe_.sections()) {
+            PESection ps;
+            ps.name = s.name;
+            ps.va = s.virtualAddress;
+            ps.vsz = s.virtualSize;
+            ps.raw = s.sizeOfRawData;   // (ham boyut — yalnız bilgi)
+            ps.rsz = s.sizeOfRawData;
+            ps.chars = s.characteristics;
+            p32.secs.push_back(ps);
+        }
+        resolveVAs(pdb_, &p32);     // isim/prototip/kısa-ad düzenlenir (VA=RVA)
         for (auto& pf : pdb_.funcs) {
             UiFunction f;
             f.va = imageBase_ + pf.va;

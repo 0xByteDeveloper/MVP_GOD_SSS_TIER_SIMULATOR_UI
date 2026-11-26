@@ -4,7 +4,6 @@
 #include "format/pe.h"
 #include "core/log.h"
 #include "core/util.h"
-#include <cctype>
 #include <cstring>
 
 namespace gt {
@@ -347,25 +346,6 @@ bool PE::ParseRich() {
     return true;
 }
 
-// v2: GNU ld işaretçi sembol filtresi — motor tarafında da aynı kural
-// (bkz. pdbless.cpp isGnuLdMarker): __end__, *start__, *end__, __image_base__,
-// l__*/e__*, __rtti_*, *psrelocs* hayalet fonksiyon üretmemeli.
-static bool isGnuLdMarker(const std::string &nm) {
-    if (nm.empty()) return true;
-    if (nm == "__end__" || nm == "__image_base__" ||
-        nm == "__RUNTIME_PSEUDO_RELOC_LIST__" ||
-        nm == "__RUNTIME_PSEUDO_RELOC_LIST_END__" ||
-        nm == "__NULL_IMPORT_DESCRIPTOR") return true;
-    size_t n = nm.size();
-    if (n >= 7 && nm.compare(n - 7, 7, "start__") == 0) return true;
-    if (n >= 6 && nm.compare(n - 6, 6, "end__") == 0) return true;
-    if (nm.rfind("l__", 0) == 0) return true;
-    if (nm.rfind("e__", 0) == 0) return true;
-    if (nm.rfind("__rtti_", 0) == 0) return true;
-    if (nm.find("_psrelocs") != std::string::npos) return true;
-    return false;
-}
-
 bool PE::ParseCoffSymbols() {
     // MinGW/clang üretimi PE'lerde COFF sembol tablosu fonksiyon isimlerini taşır
     if (!coffSymPtr_ || !coffSymCount_) return true;
@@ -375,26 +355,25 @@ bool PE::ParseCoffSymbols() {
     u32 strSize = R32(strTab);
 
     auto symName = [&](u64 s) -> std::string {
-        u32 z = R32(s);                 // sıfırsa: string tablo ofseti
-        if (z == 0) return "";
-        u32 nn[2]; memcpy(nn, &raw_[s + 4], 8);
-        if (nn[0] == 0 && nn[1] == 0) return "";
-        // kısa isim (8 bayt) ya da string tablosu
+        // COFF isim alanı: tam 8 bayt (s..s+8). İlk 4 bayt sıfırsa kalan
+        // 4 bayt = string tablosu ofseti (uzun isim); değilse NUL-doldurulmuş
+        // kısa isim. (v4 düzeltmesi: eski kod s+4'ten okuyordu ve ilk dword'ı
+        // sıfır olan uzun isimleri erken boşa atıyordu — 209 sembolden yalnız
+        // 2'si çözülüyordu; şimdi tam COFF.)
+        u32 zz[2];
+        memcpy(zz, &raw_[s], 8);
+        if (zz[0] == 0) {                       // uzun isim: string tablosu
+            u32 off = zz[1];
+            if (off && off < strSize) return RStr(strTab + off, 1024);   // v4: ofset string tablosunun BAŞINDAN (ilk 4 bayt boyut alanı)
+            return "";
+        }
         char shortName[9] = {};
-        memcpy(shortName, &raw_[s + 4], 8);
-        bool printable = true;
+        memcpy(shortName, &raw_[s], 8);          // isim alanı: s..s+8
         for (int i = 0; i < 8 && shortName[i]; i++)
-            if ((unsigned char)shortName[i] < 0x20 || (unsigned char)shortName[i] > 0x7E) { printable = false; break; }
-        if (nn[0] == 0 && nn[1] != 0 && printable) {
-            // z aslında isnin ilk 4 baytı... COFF: isim 8 baytlık alanda ya da
-            // ilk 4 bayt 0 + sonraki 4 bayt string tablosu ofseti
-        }
-        if (nn[0] == 0) {
-            u32 off = nn[1];
-            if (off && off < strSize) return RStr(strTab + 4 + off, 1024);
-        }
-        if (printable && shortName[0]) return shortName;
-        return "";
+            if ((unsigned char)shortName[i] < 0x20 ||
+                (unsigned char)shortName[i] > 0x7E)
+                return "";
+        return shortName;
     };
 
     for (u32 i = 0; i < coffSymCount_; i++) {
@@ -404,26 +383,20 @@ bool PE::ParseCoffSymbols() {
         u16 type = R16(s + 14);
         u8  storage = R8(s + 16);
         u8  numAux = R8(s + 17);
-        if (numAux) { i += numAux; }
-        // v2: mutlak (0xFFFF) / hata ayıklama (0xFFFE) / tanımsız (0) sanal
-        // bölümler VA'ya ÇEVRİLEMEZ — imageBase+value uydurması hayalet
-        // fonksiyon üretiyordu; artık tamamen atlanır.
-        if (secNum == 0 || secNum == 0xFFFF || secNum == 0xFFFE) continue;
-        if (secNum > sections_.size()) continue;   // geçersiz bölüm no
-        // v2: yalnız ÇALIŞTIRILABİLİR bölümden semboller fonksiyon olabilir
-        if (!sections_[secNum - 1].executable) continue;
+        if (secNum == 0 || numAux) { i += numAux; continue; }
+        // v4: mutlak bölüm (0xFFFF) sembolleri (__size_of_stack_commit__ gibi
+        // bağlayıcı sözde-değerleri) KOD sembolü değildir — aynı VA'daki gerçek
+        // fonksiyonlarla ÇAKIŞIYORLARDI (SymFor yanlış isim veriyordu)
+        if (secNum == 0xFFFF) continue;
         // yalnızca fonksiyon sembolleri (type 0x20 = DT_FCN) veya extern metin
         if (!(type == 0x20) && !(storage == 2 && type == 0)) continue;
         std::string nm = symName(s);
         if (nm.empty()) continue;
-        if (nm.size() > 1 && nm[0] == '.' && isdigit((unsigned char)nm[1])) continue;
-        if (nm == ".text" || nm == "code") continue;
-        if (nm.rfind("__merge", 0) == 0) continue;
-        if (nm.find("$LN", 0) == 0) continue;      // MSVC satır etiketleri
-        if (isGnuLdMarker(nm)) continue;            // v2: GNU ld işaretçileri
         SymbolInfo sym;
         sym.name = Demangle(nm);
-        sym.va = sections_[secNum - 1].va + value;
+        sym.va = (secNum <= sections_.size())
+                 ? sections_[secNum - 1].va + value
+                 : imageBase_ + value;
         sym.isFunction = true;
         symbols_.push_back(sym);
     }

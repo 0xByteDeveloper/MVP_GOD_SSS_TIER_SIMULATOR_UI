@@ -44,10 +44,75 @@ static const int kGprRegs[18] = {
 };
 
 void FullTracer::OnInsn(u64 addr, u32 size) {
+    if (godSink) CollectGod(addr, size);            // GOD: dosyasız toplama
     if (!cfg_.traceFull || !f_) return;
-    if (insns_ >= maxInsns_) return;
+    if (insns_ >= maxInsns_) { pendingIndValid_ = false; return; }
+    ResolvePendingIndirect(addr);                   // GOD: dolaysız dal çözümü
     ResolvePendingJcc(addr);
     EmitInsn(addr, size);
+}
+
+// ---------------------------------------------------------------------------
+// GOD MODE: durum görüntüsü — GPR'lar + EFLAGS + yığın penceresi (dosyasız)
+// v4: pointer-boyu farkındalıklı — x86-32'de yığın penceresi 4 baytlık
+// kelimelerden ESP'den okunur (önceki hâlada 8 bayt qword → 32-bit'te pencere
+// kayırdı: [DÜZELTİLECEK x1 sınıfı hata])
+// ---------------------------------------------------------------------------
+void FullTracer::CollectSnapshot(GodSnap& s, u64 addr) {
+    s.addr = addr;
+    s.insnNo = godSeq_++;
+    // v4: x86-32'de yalnız 8 GPR (eax..esp) — unicorn EREG'leri ile oku:
+    // 32-bit motorda UC_X86_REG_RSP/RCX gibi RREG'ler 0 döner (no-op)!
+    const bool is64 = (emu_.GetArch() == Arch::X86_64);
+    static const int kGpr64[16] = {
+        UC_X86_REG_RAX, UC_X86_REG_RBX, UC_X86_REG_RCX, UC_X86_REG_RDX,
+        UC_X86_REG_RSI, UC_X86_REG_RDI, UC_X86_REG_RBP, UC_X86_REG_RSP,
+        UC_X86_REG_R8, UC_X86_REG_R9, UC_X86_REG_R10, UC_X86_REG_R11,
+        UC_X86_REG_R12, UC_X86_REG_R13, UC_X86_REG_R14, UC_X86_REG_R15
+    };
+    // s.regs sırası: rax,rbx,rcx,rdx,rsi,rdi,rbp,rsp → 32-bit eşleri
+    static const int kGpr32[8] = {
+        UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_ECX, UC_X86_REG_EDX,
+        UC_X86_REG_ESI, UC_X86_REG_EDI, UC_X86_REG_EBP, UC_X86_REG_ESP
+    };
+    if (is64) {
+        for (int i = 0; i < 16; i++) s.regs[i] = emu_.GetReg(kGpr64[i]);
+    } else {
+        for (int i = 0; i < 8; i++) s.regs[i] = emu_.GetReg(kGpr32[i]);
+        for (int i = 8; i < 16; i++) s.regs[i] = 0;
+    }
+    s.eflags = emu_.GetReg(UC_X86_REG_EFLAGS);
+    const u64 ps  = is64 ? 8 : 4;      // pointer boyu
+    u64 sp = s.regs[7];
+    for (int w = 0; w < 6; w++) {
+        u64 v = 0;
+        // x64: qword'lar | x86: dword'lar (üst sıfırlı)
+        emu_.ReadMem(sp + (u64)w * ps, (u8*)&v, ps);
+        s.stack[w] = v;
+    }
+}
+
+void FullTracer::CollectGod(u64 addr, u32 size) {
+    (void)size;
+    GodSnap s;
+    CollectSnapshot(s, addr);
+    godSink(s);
+}
+
+// ---------------------------------------------------------------------------
+// GOD: dolaysız dal (jmp/call reg|mem) çözümü — hedef = sonraki komut addr,
+// düşmediyse gerçek sıçrama oldu. (öncesi durum pendingIndSnap_ içinde)
+// ---------------------------------------------------------------------------
+void FullTracer::ResolvePendingIndirect(u64 nextAddr) {
+    if (!pendingIndValid_) return;
+    pendingIndValid_ = false;
+    if (!godIndirect) return;
+    if (nextAddr == pendingIndAddr_ + pendingIndSize_) return;   // düşüş = dal yok
+    GodIndirect gi;
+    gi.site = pendingIndAddr_;
+    gi.target = nextAddr;
+    gi.snap = pendingIndSnap_;
+    godIndirect(gi);
 }
 
 void FullTracer::EmitInsn(u64 addr, u32 size) {
@@ -63,6 +128,26 @@ void FullTracer::EmitInsn(u64 addr, u32 size) {
         cs_insn* ins = nullptr;
         if (cs_disasm((csh)cs_, code, sz, addr, 1, &ins)) {
             snprintf(dis, sizeof dis, "%s %s", ins->mnemonic, ins->op_str);
+            // ---- GOD: dolaysız dal mı? (jmp/call reg|mem) ----
+            // op_str tamamen sayısal değilse dolaysız (reg/mem ifadesi)
+            if ((strcmp(ins->mnemonic, "jmp") == 0 ||
+                 strcmp(ins->mnemonic, "call") == 0) &&
+                ins->op_str[0] != 0) {
+                char* endp = nullptr;
+                strtoull(ins->op_str, &endp, 0);
+                bool numeric = (endp && *endp == 0);
+                if (!numeric) {
+                    // sıçrama öncesi durumu al: GOD sink zaten bu komut için
+                    // çağrıldı — aynısını pending'e koy (kolasyon için)
+                    GodSnap s;
+                    CollectSnapshot(s, addr);
+                    s.insnNo = godSeq_ ? godSeq_ - 1 : 0;   // bu komutun numarası
+                    pendingIndAddr_ = addr;
+                    pendingIndSize_ = ins->size;
+                    pendingIndSnap_ = s;
+                    pendingIndValid_ = true;
+                }
+            }
             // koşullu dallanma? → pending'e koy (yön bir sonraki komuttan)
             JccCond c = JccFromMnemonic(ins->mnemonic);
             if (c != JccCond::None) {
@@ -82,7 +167,9 @@ void FullTracer::EmitInsn(u64 addr, u32 size) {
                 // EXPLORE kancası: doğal kararı değiştirme (flag flip —
                 // komut HENÜZ çalışmadığından jcc bu bayrakla koşacak)
                 if (decideBranch) {
-                    u64 rcx = emu_.GetReg(UC_X86_REG_RCX);
+                    // v4: 32-bit motorda RCX okuma 0 döner → ECX kullan
+                    u64 rcx = emu_.GetReg(emu_.GetArch() == Arch::X86_64
+                                          ? UC_X86_REG_RCX : UC_X86_REG_ECX);
                     bool natural = JccNaturalTaken(c, pendingJccFlags_, rcx);
                     bool want = decideBranch(addr, natural);
                     if (want != natural) {
@@ -105,12 +192,36 @@ void FullTracer::EmitInsn(u64 addr, u32 size) {
     line += b;
     // periyodik flush: koşu askıda kalırsa iz kaybolmasın
     if ((insns_ & 0xFF) == 0) fflush(f_);
-    u64 vals[18];
-    for (int i = 0; i < 18; i++) vals[i] = emu_.GetReg(kGprRegs[i]);
-    for (int i = 0; i < 18; i++) {
-        snprintf(b, sizeof b, "\"%s\":\"0x%llx\"%s", kGprNames[i],
-                 (unsigned long long)vals[i], i < 17 ? "," : "");
-        line += b;
+    // v4: x86-32'de r8..r15 yok — yalnız mevcut registerları oku/yaz
+    // (32-bit motorda RREG okuma 0 döner: EREG kullan!)
+    const bool trc64 = (emu_.GetArch() == Arch::X86_64);
+    u64 vals[18] = {};
+    vals[17] = emu_.GetReg(UC_X86_REG_EFLAGS);
+    if (trc64) {
+        for (int i = 0; i < 16; i++) vals[i] = emu_.GetReg(kGprRegs[i]);
+        vals[16] = emu_.GetReg(UC_X86_REG_RIP);
+    } else {
+        static const int kEreg[8] = {
+            UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_ECX, UC_X86_REG_EDX,
+            UC_X86_REG_ESI, UC_X86_REG_EDI, UC_X86_REG_EBP, UC_X86_REG_ESP
+        };
+        for (int i = 0; i < 8; i++) vals[i] = emu_.GetReg(kEreg[i]);
+    }
+    if (trc64) {
+        for (int i = 0; i < 18; i++) {
+            snprintf(b, sizeof b, "\"%s\":\"0x%llx\"%s", kGprNames[i],
+                     (unsigned long long)vals[i], i < 17 ? "," : "");
+            line += b;
+        }
+    } else {
+        static const char* kGprNames32[9] = {
+            "eax", "ebx", "ecx", "edx", "esi", "edi", "ebp", "esp", "eflags"
+        };
+        for (int i = 0; i < 9; i++) {
+            snprintf(b, sizeof b, "\"%s\":\"0x%llx\"%s", kGprNames32[i],
+                     (unsigned long long)vals[i < 8 ? i : 17], i < 8 ? "," : "");
+            line += b;
+        }
     }
     line += "},";
     // türev görünüm: eax/ax/al, ebx/ebx16... (rax,rcx,rdx,rbx,rsi,rdi)
@@ -224,6 +335,17 @@ void FullTracer::OnApi(const std::string& dll, const std::string& func,
                        const u64 args[4], u64 ret, u64 caller,
                        const std::string& note) {
     apiEvents_++;
+    if (godApi) {
+        GodApiEvent ev;
+        ev.dll = dll;
+        ev.func = func;
+        for (int i = 0; i < 4; i++) ev.args[i] = args[i];
+        ev.ret = ret;
+        ev.caller = caller;
+        ev.note = note;
+        ev.insnNo = godSeq_;
+        godApi(ev);
+    }
     if (!cfg_.traceFull || !f_) return;
     char b[512];
     snprintf(b, sizeof b,
